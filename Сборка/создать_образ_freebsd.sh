@@ -147,10 +147,15 @@ if [[ -d "$SYSROOT" ]]; then
     fi
 fi
 
-# Кладём ядро FreeBSD на штатное место в rootfs (/boot/kernel/kernel).
+# Кладём ядро FreeBSD на штатное место в rootfs (/boot/kernel/kernel)
+# и сопутствующий linuxkpi_video.ko (зависимость drm.ko/i915kms.ko).
 mkdir -p "$ROOTFS_DIR/boot/kernel"
 cp -f "$KERNEL_FILE" "$ROOTFS_DIR/boot/kernel/kernel"
 chmod 0755 "$ROOTFS_DIR/boot/kernel/kernel"
+if [[ -f "$ROOT/boot-freebsd/linuxkpi_video.ko" ]]; then
+    cp -f "$ROOT/boot-freebsd/linuxkpi_video.ko" "$ROOTFS_DIR/boot/kernel/linuxkpi_video.ko"
+    chmod 0644 "$ROOTFS_DIR/boot/kernel/linuxkpi_video.ko"
+fi
 
 # ── Проверка загрузопригодности rootfs-freebsd ───────────────────────────────
 INIT_BIN="$ROOTFS_DIR/sbin/init"

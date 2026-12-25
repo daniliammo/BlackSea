@@ -191,9 +191,9 @@ else
     info "FreeBSD .pkg-пакеты уже установлены в $SYSROOT"
 fi
 
-# ── 2b. DRM-модули ядра FreeBSD (drm-612-kmod: i915kms/amdgpu/radeonkms/drm) ─
+# ── 2b. DRM-модули ядра FreeBSD (drm-612-kmod + прошивка Intel Tiger Lake) ────
 # Берутся из kmods_latest_<minor> — собраны строго под ABI нашего релиза FreeBSD.
-if [[ "${FREEBSD_SKIP_PKGS:-0}" != "1" && ! -f "$SYSROOT/.kmods-ok" ]]; then
+if [[ "${FREEBSD_SKIP_PKGS:-0}" != "1" && ! -f "$SYSROOT/.kmods-v2-ok" ]]; then
     KMODS_SITE="$SYSROOT/.cache/kmods-packagesite.yaml"
     if [[ ! -f "$KMODS_SITE" ]]; then
         info "Скачиваю индекс kmods FreeBSD ($KMODS_REPO/packagesite.pkg)…"
@@ -202,29 +202,31 @@ if [[ "${FREEBSD_SKIP_PKGS:-0}" != "1" && ! -f "$SYSROOT/.kmods-ok" ]]; then
         tar --zstd -xOf "$SYSROOT/.cache/kmods-packagesite.pkg" packagesite.yaml > "$KMODS_SITE.part"
         mv "$KMODS_SITE.part" "$KMODS_SITE"
     fi
-    DRM_REPOPATH="$(python3 - "$KMODS_SITE" <<'PY'
+    KMOD_PKGS="$(python3 - "$KMODS_SITE" <<'PY'
 import json, sys
+want = {"drm-612-kmod", "gpu-firmware-intel-kmod-tigerlake"}
 with open(sys.argv[1], "r", encoding="utf-8", errors="replace") as f:
     for line in f:
         obj = json.loads(line)
-        if obj.get("name") == "drm-612-kmod":
-            print(obj.get("repopath") or "")
-            break
+        name = obj.get("name")
+        if name in want and obj.get("repopath"):
+            print(f"{name}\t{obj['repopath']}")
 PY
 )"
-    if [[ -n "$DRM_REPOPATH" ]]; then
-        DRM_PKG="$SYSROOT/.cache/pkgs/$(basename "$DRM_REPOPATH")"
-        if [[ ! -f "$DRM_PKG" ]]; then
-            info "Скачиваю drm-612-kmod (i915kms/amdgpu/radeonkms/drm)…"
-            curl -fsSL --retry 3 -o "$DRM_PKG.part" "$KMODS_REPO/$DRM_REPOPATH"
-            mv "$DRM_PKG.part" "$DRM_PKG"
+    while IFS=$'\t' read -r kname krepopath; do
+        [[ -n "$krepopath" ]] || continue
+        KPKG="$SYSROOT/.cache/pkgs/$(basename "$krepopath")"
+        if [[ ! -f "$KPKG" ]]; then
+            info "Скачиваю $kname…"
+            curl -fsSL --retry 3 -o "$KPKG.part" "$KMODS_REPO/$krepopath"
+            mv "$KPKG.part" "$KPKG"
         fi
-        tar --zstd -xf "$DRM_PKG" -C "$SYSROOT" \
+        tar --zstd -xf "$KPKG" -C "$SYSROOT" \
             --no-same-owner --no-same-permissions \
             --exclude='+*' --exclude='./+*' 2>/dev/null || true
-        touch "$SYSROOT/.kmods-ok"
-        ok "drm-612-kmod установлен в $SYSROOT/boot/modules"
-    fi
+    done <<< "$KMOD_PKGS"
+    touch "$SYSROOT/.kmods-v2-ok"
+    ok "drm-612-kmod + прошивки GPU установлены в $SYSROOT/boot/modules"
 fi
 
 # ── 3. Переписываем абсолютные симлинки в sysroot на относительные ───────────

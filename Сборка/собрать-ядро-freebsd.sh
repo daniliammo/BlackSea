@@ -125,8 +125,8 @@ if [[ -n "$LEGACY_BIN" ]]; then
     export PATH="$ROOT/.freebsd-tools:$PATH"
 fi
 
-info "FreeBSD: buildkernel (KERNCONF=$CONF_NAME, NO_MODULES=yes, без initramfs)…"
-"${MAKE_PY[@]}" -j"$(nproc)" buildkernel KERNCONF="$CONF_NAME" NO_MODULES=yes
+info "FreeBSD: buildkernel (KERNCONF=$CONF_NAME, MODULES_OVERRIDE=linuxkpi_video, без initramfs)…"
+"${MAKE_PY[@]}" -j"$(nproc)" buildkernel KERNCONF="$CONF_NAME" MODULES_OVERRIDE="linuxkpi_video"
 
 # Находим собранный kernel внутри MAKEOBJDIRPREFIX (используем реальный $OBJ_DIR,
 # т.к. find не заходит в симлинк $ASCII_OBJ без слэша).
@@ -139,6 +139,15 @@ fi
 cp -f "$BUILT_KERNEL" "$OUT_DIR/kernel"
 chmod 0755 "$OUT_DIR/kernel"
 ok "boot-freebsd/kernel ($(du -h "$OUT_DIR/kernel" | cut -f1))"
+
+# linuxkpi_video.ko не имеет опции статической вшивки в sys/conf/files,
+# но нужен для drm.ko/i915kms.ko/amdgpu.ko — копируем рядом с kernel.
+BUILT_LKPI_VID="$(find "$OBJ_DIR" -path "*/sys/$CONF_NAME/modules/*/linuxkpi_video.ko" -type f 2>/dev/null | head -n1)"
+if [[ -n "$BUILT_LKPI_VID" && -f "$BUILT_LKPI_VID" ]]; then
+    cp -f "$BUILT_LKPI_VID" "$OUT_DIR/linuxkpi_video.ko"
+    chmod 0644 "$OUT_DIR/linuxkpi_video.ko"
+    ok "boot-freebsd/linuxkpi_video.ko ($(du -h "$OUT_DIR/linuxkpi_video.ko" | cut -f1))"
+fi
 
 # Загрузчик loader.efi (UEFI → /boot/kernel/kernel).
 if [[ -f "$SYSROOT/boot/loader.efi" ]]; then

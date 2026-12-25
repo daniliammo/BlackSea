@@ -82,6 +82,7 @@ dkms.conf
 # собранные ядра и загрузчики
 /boot/bzImage
 /boot-freebsd/kernel
+/boot-freebsd/linuxkpi_video.ko
 /boot-freebsd/loader.efi
 # генерит ldconfig в создать_образ.sh
 /rootfs/etc/ld.so.cache
