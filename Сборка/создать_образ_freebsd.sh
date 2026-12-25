@@ -121,7 +121,6 @@ if [[ -d "$SYSROOT" ]]; then
         /usr/sbin/pciconf
         /usr/sbin/usbconfig
         /usr/sbin/swapinfo
-        /usr/local/bin/seatd
     )
     for rel in "${FREEBSD_SYS_BINS[@]}"; do
         src="$SYSROOT$rel"

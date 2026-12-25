@@ -353,3 +353,53 @@ cpu = 'x86_64'
 endian = 'little'
 EOF
 ok "Meson cross-file: $MESON_CROSS"
+
+# ── 5. Пересобираем libseat с builtin-бэкендом (без демона seatd, как на Linux) ─
+# В официальном .pkg FreeBSD libseat собран с -Dlibseat-builtin=disabled, поэтому
+# weston с LIBSEAT_BACKEND=builtin падал («No backend matched name 'builtin'»).
+# Собираем только libseat.so.1 из исходников seatd 0.9.3 с builtin=enabled,
+# чтобы userspace на FreeBSD был идентичен Linux (без фонового демона seatd).
+SEATD_VER="0.9.3"
+if [[ "${FREEBSD_SKIP_PKGS:-0}" != "1" && ! -f "$SYSROOT/.libseat-builtin-ok" ]]; then
+    SEATD_TGZ="$SYSROOT/.cache/seatd-${SEATD_VER}.tar.gz"
+    if [[ ! -f "$SEATD_TGZ" ]]; then
+        info "Скачиваю исходники seatd ${SEATD_VER} (для libseat builtin-бэкенда)…"
+        curl -fsSL --retry 3 -o "$SEATD_TGZ.part" \
+            "https://github.com/kennylevinsen/seatd/archive/refs/tags/${SEATD_VER}.tar.gz"
+        mv "$SEATD_TGZ.part" "$SEATD_TGZ"
+    fi
+    SEATD_TMP="$(mktemp -d)"
+    trap 'rm -rf "$SEATD_TMP"' EXIT
+    tar -xzf "$SEATD_TGZ" -C "$SEATD_TMP"
+    SEATD_SRC="$SEATD_TMP/seatd-${SEATD_VER}"
+    SEATD_BUILD="$SEATD_TMP/build"
+    info "Кросс-компилирую libseat ${SEATD_VER} (-Dlibseat-builtin=enabled) под FreeBSD…"
+    meson setup "$SEATD_BUILD" "$SEATD_SRC" \
+        --cross-file="$MESON_CROSS" \
+        --prefix=/usr/local \
+        -Dlibdir=lib \
+        -Dbuildtype=release \
+        -Dstrip=true \
+        -Db_lundef=false \
+        -Dlibseat-builtin=enabled \
+        -Dlibseat-seatd=enabled \
+        -Dlibseat-logind=disabled \
+        -Dserver=disabled \
+        -Dexamples=disabled \
+        -Dman-pages=disabled
+    ninja -C "$SEATD_BUILD"
+    DESTDIR="$SYSROOT" ninja -C "$SEATD_BUILD" install
+    if [[ -f "$SYSROOT/usr/local/lib/pkgconfig/libseat.pc" ]]; then
+        mkdir -p "$SYSROOT/usr/local/libdata/pkgconfig"
+        cp -f "$SYSROOT/usr/local/lib/pkgconfig/libseat.pc" \
+              "$SYSROOT/usr/local/libdata/pkgconfig/libseat.pc"
+    fi
+    rm -rf "$SEATD_TMP"
+    trap - EXIT
+    # Сносим старую libseat.so из rootfs-freebsd, чтобы добавить_программу.sh подхватил новую.
+    rm -f "$ROOT/rootfs-freebsd/lib"/libseat.so* \
+          "$ROOT/rootfs-freebsd/usr/local/lib"/libseat.so* \
+          "$ROOT/rootfs-freebsd/usr/local/bin/seatd"
+    touch "$SYSROOT/.libseat-builtin-ok"
+    ok "libseat ${SEATD_VER} (builtin=enabled) установлен в $SYSROOT/usr/local/lib"
+fi
