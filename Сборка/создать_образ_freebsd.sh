@@ -136,14 +136,35 @@ if [[ -d "$SYSROOT" ]]; then
         cp -f "$SYSROOT/boot/modules"/*.ko "$ROOTFS_DIR/boot/modules/"
     fi
 
-    # Конфиги/данные для weston (xkb-раскладки, шрифты), если есть в sysroot.
-    if [[ -d "$SYSROOT/usr/local/share/X11/xkb" && ! -d "$ROOTFS_DIR/usr/local/share/X11/xkb" ]]; then
+    # Конфиги/данные для weston:
+    #   • xkeyboard-config-2 (+ симлинк X11/xkb -> ../xkeyboard-config-2) — без него libxkbcommon падает;
+    #   • libinput/*.quirks — корректное поведение тачпадов и мышей;
+    #   • fontconfig (fonts.conf из fonts.conf.sample) + базовые шрифты DejaVu для панели и weston-terminal.
+    if [[ -d "$SYSROOT/usr/local/share/xkeyboard-config-2" && ! -d "$ROOTFS_DIR/usr/local/share/xkeyboard-config-2" ]]; then
+        mkdir -p "$ROOTFS_DIR/usr/local/share"
+        cp -a "$SYSROOT/usr/local/share/xkeyboard-config-2" "$ROOTFS_DIR/usr/local/share/"
+    fi
+    if [[ -e "$SYSROOT/usr/local/share/X11/xkb" && ! -e "$ROOTFS_DIR/usr/local/share/X11/xkb" ]]; then
         mkdir -p "$ROOTFS_DIR/usr/local/share/X11"
         cp -a "$SYSROOT/usr/local/share/X11/xkb" "$ROOTFS_DIR/usr/local/share/X11/"
     fi
-    if [[ -d "$SYSROOT/usr/local/etc/fonts" && ! -d "$ROOTFS_DIR/usr/local/etc/fonts" ]]; then
+    if [[ -d "$SYSROOT/usr/local/share/libinput" && ! -d "$ROOTFS_DIR/usr/local/share/libinput" ]]; then
+        mkdir -p "$ROOTFS_DIR/usr/local/share"
+        cp -a "$SYSROOT/usr/local/share/libinput" "$ROOTFS_DIR/usr/local/share/"
+    fi
+    if [[ -d "$SYSROOT/usr/local/etc/fonts" ]]; then
         mkdir -p "$ROOTFS_DIR/usr/local/etc"
-        cp -a "$SYSROOT/usr/local/etc/fonts" "$ROOTFS_DIR/usr/local/etc/"
+        [[ -d "$ROOTFS_DIR/usr/local/etc/fonts" ]] || cp -a "$SYSROOT/usr/local/etc/fonts" "$ROOTFS_DIR/usr/local/etc/"
+        if [[ ! -f "$ROOTFS_DIR/usr/local/etc/fonts/fonts.conf" && -f "$ROOTFS_DIR/usr/local/etc/fonts/fonts.conf.sample" ]]; then
+            cp -f "$ROOTFS_DIR/usr/local/etc/fonts/fonts.conf.sample" "$ROOTFS_DIR/usr/local/etc/fonts/fonts.conf"
+        fi
+    fi
+    if [[ -d "$SYSROOT/usr/local/share/fonts/dejavu" ]]; then
+        mkdir -p "$ROOTFS_DIR/usr/local/share/fonts/dejavu"
+        for ttf in DejaVuSans.ttf DejaVuSans-Bold.ttf DejaVuSansMono.ttf DejaVuSansMono-Bold.ttf; do
+            [[ -f "$SYSROOT/usr/local/share/fonts/dejavu/$ttf" ]] && \
+                cp -f "$SYSROOT/usr/local/share/fonts/dejavu/$ttf" "$ROOTFS_DIR/usr/local/share/fonts/dejavu/$ttf"
+        done
     fi
 fi
 
@@ -163,7 +184,7 @@ if [[ -L "$INIT_BIN" || ! -f "$INIT_BIN" ]] || ! file -b "$INIT_BIN" | grep -q '
     err "rootfs-freebsd/sbin/init отсутствует или не FreeBSD ELF — систему нечем инициализировать."
     exit 1
 fi
-for f in libexec/ld-elf.so.1 lib/libc.so.7 bin/sh bin/zsh bin/sbase-box sbin/mount boot/kernel/kernel boot/lua/loader.lua; do
+for f in libexec/ld-elf.so.1 lib/libc.so.7 bin/sh bin/zsh bin/sbase-box sbin/mount boot/kernel/kernel boot/lua/loader.lua usr/local/share/xkeyboard-config-2/rules/evdev; do
     [[ -e "$ROOTFS_DIR/$f" ]] || {
         err "в rootfs-freebsd нет '$f' — система не сможет загрузиться."
         exit 1
