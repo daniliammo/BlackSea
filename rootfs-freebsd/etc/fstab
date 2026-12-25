@@ -1,0 +1,6 @@
+# Файловые системы ОС «Чёрное Море» (FreeBSD).
+# devfs монтируется ядром автоматически (включая /dev/pts).
+/dev/gpt/ROOTFS  /       ufs     rw                 1  1
+tmpfs            /run    tmpfs   rw,mode=0755       0  0
+tmpfs            /tmp    tmpfs   rw                 0  0
+proc             /proc   procfs  rw                 0  0

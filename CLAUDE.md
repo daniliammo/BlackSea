@@ -41,8 +41,12 @@ fallback**, не конечная цель. См. раздел про ренде
   - `update-kernel.sh`, `strip-config.sh` — обслуживание ядра (**ручные**),
   - `ядро.config` — версионированная копия kbuild-конфига ядра
     (в самом субмодуле его нет; сборка кладёт его на место перед `make`),
-  - `собрать-weston.sh` — сборка weston (meson/ninja) и раскладка в rootfs,
-  - `собрать-zsh.sh` — сборка zsh (autoconf/configure) и раскладка `/bin/zsh` + `/bin/sh → zsh`.
+  - `собрать-weston.sh` — сборка weston (meson/ninja) и раскладка в rootfs (поддерживает кросс `TARGET_KERNEL=freebsd`),
+  - `собрать-zsh.sh` — сборка zsh (autoconf/configure) и раскладка `/bin/zsh` + `/bin/sh → zsh` (поддерживает кросс `TARGET_KERNEL=freebsd`),
+  - `подготовить-freebsd-sysroot.sh` — качает FreeBSD 15.2-RELEASE `base.txz` + `.pkg` dev-пакеты weston в `Сборка/sysroot-freebsd/` и генерит `meson-freebsd.ini`,
+  - `собрать-ядро-freebsd.sh` + `ядро-freebsd.conf` — кросс-сборка ядра FreeBSD из субмодуля `Программы/ЯдроFreeBSD` (`tools/build/make.py`, без initramfs → `boot-freebsd/kernel`),
+  - `создать_образ_freebsd.sh` — GPT + FAT32 ESP (`loader.efi`) + UFS2 `ROOTFS` (`makefs`),
+  - `кросс/` — обёртки `x86_64-unknown-freebsd-{gcc,cc,c++,pkg-config,ar,ranlib,strip}` поверх хостового `clang` + `ld.lld`.
 - `добавить_программу.sh` — утилита «закинуть ELF-программу в rootfs».
 - `ЗАДАЧИ.md` — анализ проекта и TODO.
 - `ОбразыДляЗагрузки/` — выходные образы (в .gitignore).
@@ -52,9 +56,11 @@ fallback**, не конечная цель. См. раздел про ренде
 
 ## Как собирать
 ```
-cd Сборка && make                  # оркестратор: программы → образ → конвертация
-cd Сборка && make NO_KERNEL=1      # без сборки ядра (использует готовый boot/bzImage)
-cd Сборка && ./Собранное/Сборка --без-ядра   # то же напрямую (--no-kernel / --без-ядра)
+cd Сборка && make                            # Linux (по умолчанию): программы → образ → конвертация
+cd Сборка && make NO_KERNEL=1                # без сборки ядра (использует готовый boot/bzImage)
+cd Сборка && make KERNEL=freebsd             # кросс-сборка под FreeBSD amd64 (clang+lld, без initramfs)
+cd Сборка && make KERNEL=freebsd NO_KERNEL=1 # FreeBSD без пересборки ядра (готовый boot-freebsd/kernel)
+cd Сборка && ./Собранное/Сборка --ядро=freebsd --без-ядра   # напрямую
 ```
 `основа.c`: собирает каталоги `Программы/*`, **только если есть Makefile**;
 ядро собирает **только `bzImage`**; кладёт артефакты
@@ -129,6 +135,7 @@ cd Сборка && ./Собранное/Сборка --без-ядра   # то 
 ## Субмодули (политика shallow)
 - **Чужие upstream — shallow, запинены на РЕЛИЗНЫЙ ТЕГ** (тег всегда fetch-абелен
   на depth 1, в отличие от произвольного dev-SHA): `Ядро` (тег vX.Y),
+  `ЯдроFreeBSD` (`github.com/freebsd/freebsd-src`, тег `release/15.2.0`),
   `zsh` (`zsh-5.9.3`). `sbase` и `ubase` (`git.suckless.org`, тегов после 0.1
   2015 г. нет — запинены на актуальный SHA `master`; `git.suckless.org` отдаёт
   SHA на `--depth 1`, проверено). `shallow = true` в `.gitmodules`.
@@ -215,6 +222,14 @@ cd Сборка && ./Собранное/Сборка --без-ядра   # то 
   (`-Werror`).** Появилось предупреждение — ИСПРАВЛЯЕМ в исходнике, а не подавляем.
   Это та же линия, что «только свежий тулчейн» (свежий компилятор строже — ловит
   больше). Проверять на **gcc и clang** (оба свежие).
+- **Сборка без отладочных символов по умолчанию:**
+  - `добавить_программу.sh`: `STRIP=1` по умолчанию (снимает отладочные символы
+    с бинарников и `.so`; для отладки — `STRIP=0`);
+  - `Программы/Инициализация`: `режим = "релиз"`, `--без-символов`;
+  - `Сборка/собрать-weston.sh`: `-Dbuildtype=release -Dstrip=true`;
+  - `sbase`/`ubase`/`zsh`: линкуются с `-s`;
+  - `Сборка/ядро.config`: `CONFIG_DEBUG_INFO_NONE=y`;
+    `Сборка/ядро-freebsd.conf`: `nomakeoptions DEBUG`, `nomakeoptions WITH_CTF`.
 - **Что покрыто (наш код):**
   - `Сборка/основа.c` (оркестратор) — `-Werror` в `Сборка/Makefile`.
   - `Программы/Инициализация` (init) — теперь **на Konda**, собирается транспилятором

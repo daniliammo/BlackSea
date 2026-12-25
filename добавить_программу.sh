@@ -24,11 +24,25 @@
 set -euo pipefail
 
 # ── Настройки ────────────────────────────────────────────────────────────────
-ROOTFS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rootfs"
-BIN_DIR="$ROOTFS_DIR/bin"        # куда класть бинарники
-LIB_DIR="$ROOTFS_DIR/lib64"      # куда класть зависимости (единственный искомый путь)
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TARGET_KERNEL="${TARGET_KERNEL:-linux}"
+SYSROOT="${FREEBSD_SYSROOT:-$REPO_ROOT/Сборка/sysroot-freebsd}"
+EXTRA_LIB_DIRS="${EXTRA_LIB_DIRS:-}"
 
-STRIP="${STRIP:-0}"              # STRIP=1 — ужать strip'ом (экономит место)
+if [[ "$TARGET_KERNEL" == "freebsd" ]]; then
+    ROOTFS_DIR="${ROOTFS_DIR:-$REPO_ROOT/rootfs-freebsd}"
+    BIN_DIR="$ROOTFS_DIR/bin"
+    # Во FreeBSD /libexec/ld-elf.so.1 по умолчанию ищет в /lib и /usr/lib.
+    # Кладём зависимости в /lib — загрузчик находит их даже без ld-elf.so.hints.
+    LIB_DIR="$ROOTFS_DIR/lib"
+else
+    ROOTFS_DIR="${ROOTFS_DIR:-$REPO_ROOT/rootfs}"
+    BIN_DIR="$ROOTFS_DIR/bin"        # куда класть бинарники
+    LIB_DIR="$ROOTFS_DIR/lib64"      # куда класть зависимости (единственный искомый путь)
+fi
+
+STRIP="${STRIP:-1}"              # STRIP=1 (по умолчанию) — убирать отладочные символы;
+                                 #     STRIP=0 — оставить символы для отладки
 AUTO_WESTON="${AUTO_WESTON:-1}"  # 0 — не подхватывать каталоги модулей weston
 UPDATE_LIBC="${UPDATE_LIBC:-1}"  # 1 — автоматически обновлять glibc в дистрибутиве,
                                  #     если программе нужен более новый GLIBC_*
@@ -68,17 +82,25 @@ if [[ $# -lt 1 ]]; then
     exit 1
 fi
 [[ -d "$ROOTFS_DIR" ]]     || { err "Не найден rootfs: $ROOTFS_DIR"; exit 1; }
-command -v ldd >/dev/null  || { err "нет ldd"; exit 1; }
+if [[ "$TARGET_KERNEL" == "freebsd" ]]; then
+    command -v readelf >/dev/null || { err "нет readelf (нужен для кросс-резолва .so под FreeBSD)"; exit 1; }
+else
+    command -v ldd >/dev/null  || { err "нет ldd"; exit 1; }
+fi
 
 mkdir -p "$BIN_DIR" "$LIB_DIR"
 
 # Библиотека уже есть в дистрибутиве (lib64 или lib) — не дублируем.
 have_lib() { [[ -e "$LIB_DIR/$1" || -e "$ROOTFS_DIR/lib/$1" ]]; }
 
-# Ужать strip'ом при STRIP=1.
+# Ужать strip'ом при STRIP=1 (по умолчанию включено — без отладочных символов).
 maybe_strip() {
-    if [[ "$STRIP" == "1" ]] && command -v strip >/dev/null; then
-        strip --strip-unneeded "$1" 2>/dev/null || true
+    if [[ "$STRIP" == "1" ]]; then
+        if [[ "$TARGET_KERNEL" == "freebsd" && -x "$REPO_ROOT/Сборка/кросс/x86_64-unknown-freebsd-strip" ]]; then
+            "$REPO_ROOT/Сборка/кросс/x86_64-unknown-freebsd-strip" --strip-unneeded "$1" 2>/dev/null || true
+        elif command -v strip >/dev/null; then
+            strip --strip-unneeded "$1" 2>/dev/null || true
+        fi
     fi
 }
 
@@ -114,19 +136,77 @@ run_ldd() {
     fi
 }
 
-# Скопировать зависимость по SONAME в lib64 (реальный файл, cp -L).
+# Скопировать зависимость по SONAME в LIB_DIR (реальный файл, cp -L).
 copy_lib() {
     local name="$1" path="$2"
-    have_lib "$name" && { skip "уже есть: $name"; return; }
+    have_lib "$name" && { skip "уже есть: $name"; return 0; }
     cp -L "$path" "$LIB_DIR/$name"
     chmod 0755 "$LIB_DIR/$name"
     maybe_strip "$LIB_DIR/$name"
-    ok "библиотека → lib64/$name"
+    ok "библиотека → ${LIB_DIR#"$ROOTFS_DIR"/}/$name"
 }
 
-# Разобрать ldd и растащить зависимости в lib64.
+# Найти .so для FreeBSD ELF в staging / sysroot / EXTRA_LIB_DIRS.
+find_cross_lib() {
+    local name="$1" d
+    local dirs=()
+    if [[ -n "$DESTDIR" ]]; then
+        dirs+=("$DESTDIR/usr/local/lib")
+        for d in "$DESTDIR/usr/local/lib/weston" "$DESTDIR/usr/local/lib"/libweston-*; do
+            [[ -d "$d" ]] && dirs+=("$d")
+        done
+    fi
+    if [[ -n "$EXTRA_LIB_DIRS" ]]; then
+        local IFS=':'
+        for d in $EXTRA_LIB_DIRS; do
+            [[ -d "$d" ]] && dirs+=("$d")
+        done
+    fi
+    dirs+=(
+        "$REPO_ROOT/Программы/ТранспиляторКонда/stdlib/вывод/x86_64-unknown-freebsd"
+        "$SYSROOT/lib"
+        "$SYSROOT/usr/lib"
+        "$SYSROOT/usr/local/lib"
+    )
+    for d in "${dirs[@]}"; do
+        if [[ -e "$d/$name" ]]; then
+            printf '%s' "$d/$name"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Рекурсивный резолв NEEDED через readelf -d для кросс-таргета (FreeBSD ELF
+# нельзя анализировать хостовым Linux ldd).
+resolve_deps_cross() {
+    local elf="$1" name path
+    local needed
+    needed="$(readelf -d "$elf" 2>/dev/null | awk -F'[][]' '/\(NEEDED\)/{print $2}')" || true
+    [[ -n "$needed" ]] || return 0
+    while IFS= read -r name; do
+        [[ -n "$name" ]] || continue
+        [[ "$name" == ld-elf*.so* || "$name" == ld-linux* ]] && continue
+        if have_lib "$name"; then
+            skip "уже есть: $name"
+            continue
+        fi
+        if path="$(find_cross_lib "$name")"; then
+            copy_lib "$name" "$path"
+            resolve_deps_cross "$path"
+        else
+            err "не найдена FreeBSD-зависимость: $name (ищется в $SYSROOT)"
+        fi
+    done <<< "$needed"
+}
+
+# Разобрать зависимости и растащить .so в LIB_DIR.
 resolve_deps() {
     local elf="$1" line name path
+    if [[ "$TARGET_KERNEL" == "freebsd" ]]; then
+        resolve_deps_cross "$elf"
+        return 0
+    fi
     run_ldd "$elf" >/dev/null 2>&1 || { skip "ldd не разобрал ($elf) — без зависимостей"; return; }
     while read -r line; do
         [[ "$line" == *"=>"* ]] || continue
@@ -270,9 +350,11 @@ for target in "$@"; do
     echo
 done
 
-# Проверить/обновить glibc под принесённые бинарники.
-ensure_glibc || rc=1
+# Проверить/обновить glibc под принесённые бинарники (только для Linux).
+if [[ "$TARGET_KERNEL" != "freebsd" ]]; then
+    ensure_glibc || rc=1
+fi
 echo
 
-info "Готово. Пересобери образ:  ./создать_образ.sh"
+info "Готово."
 exit $rc

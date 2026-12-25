@@ -27,3 +27,7 @@
 	path = Программы/zsh
 	url = https://github.com/zsh-users/zsh.git
 	shallow = true
+[submodule "Программы/ЯдроFreeBSD"]
+	path = Программы/ЯдроFreeBSD
+	url = https://github.com/freebsd/freebsd-src.git
+	shallow = true

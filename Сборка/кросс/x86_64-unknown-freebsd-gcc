@@ -1,0 +1,29 @@
+#!/bin/sh
+# Обёртка кросс-компилятора C под FreeBSD amd64 поверх хостового clang + lld.
+# Имя «x86_64-unknown-freebsd-gcc» выбрано намеренно: ТранспиляторКонда при
+# --целевая-архитектура=x86_64-unknown-freebsd вызывает именно «<триплет>-gcc».
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+SYSROOT="${FREEBSD_SYSROOT:-$ROOT/Сборка/sysroot-freebsd}"
+TARGET="${FREEBSD_TARGET:-x86_64-unknown-freebsd15.2}"
+CLANG="${FREEBSD_CLANG:-clang}"
+
+# Не передавать -fuse-ld=lld при препроцессинге/компиляции без линковки —
+# иначе clang под -Werror упадёт на unused-command-line-argument.
+linking=1
+for arg in "$@"; do
+    case "$arg" in
+        -c|-E|-S|-M|-MM|-fsyntax-only|--version|-v|-dM)
+            linking=0
+            break
+            ;;
+    esac
+done
+
+if [ "$linking" = "1" ]; then
+    exec "$CLANG" --target="$TARGET" --sysroot="$SYSROOT" -fuse-ld=lld "$@"
+else
+    exec "$CLANG" --target="$TARGET" --sysroot="$SYSROOT" "$@"
+fi

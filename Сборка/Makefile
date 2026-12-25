@@ -25,8 +25,15 @@ $(TARGET): $(SRC) | check-toolchain
 	mkdir -p Собранное
 	$(CC) $(CFLAGS) $(SRC) -o $(TARGET)
 
-# Дополнительные флаги оркестратору (напр. make NO_KERNEL=1 или make ARGS=--без-ядра).
+# Дополнительные флаги оркестратору:
+#   make KERNEL=freebsd       → кросс-сборка под FreeBSD (amd64)
+#   make NO_KERNEL=1          → пропуск сборки ядра (готовый boot/bzImage или boot-freebsd/kernel)
+#   make ARGS="--kernel=freebsd --no-kernel"
+KERNEL ?=
 ARGS ?=
+ifneq ($(KERNEL),)
+  ARGS += --kernel=$(KERNEL)
+endif
 ifeq ($(NO_KERNEL),1)
   ARGS += --no-kernel
 endif

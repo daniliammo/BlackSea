@@ -71,9 +71,18 @@ dkms.conf
 # в образ. Каталог генерится подписать_ядро.sh; внутри есть свой .gitignore,
 # но дублируем правило и здесь.
 /Сборка/ключи-secureboot/
+# кросс-sysroot и obj-каталог FreeBSD (скачиваются/собираются локально)
+/Сборка/sysroot-freebsd/
+/Сборка/obj-freebsd/
+/.freebsd-sysroot
+/.freebsd-src
+/.freebsd-obj
+/.freebsd-tools
 
-# собранное ядро
+# собранные ядра и загрузчики
 /boot/bzImage
+/boot-freebsd/kernel
+/boot-freebsd/loader.efi
 # генерит ldconfig в создать_образ.sh
 /rootfs/etc/ld.so.cache
 # кастомный init (субмодуль Инициализация) в /sbin/init
@@ -94,6 +103,23 @@ dkms.conf
 # Исходные скрипты, лежащие среди артефактов, — сохраняем:
 !/rootfs/bin/run-weston
 !/rootfs/bin/ldd
+
+# Артефакты сборки в rootfs-freebsd (аналогично rootfs: в гите только конфиги/скрипты)
+/rootfs-freebsd/sbin/*
+/rootfs-freebsd/bin/*
+/rootfs-freebsd/lib/*
+/rootfs-freebsd/libexec/*
+/rootfs-freebsd/usr/lib/*
+/rootfs-freebsd/usr/local/bin/*
+/rootfs-freebsd/usr/local/sbin/*
+/rootfs-freebsd/usr/local/libexec/*
+/rootfs-freebsd/usr/local/lib/*
+/rootfs-freebsd/usr/local/share/
+/rootfs-freebsd/usr/local/etc/
+/rootfs-freebsd/boot/kernel/
+/rootfs-freebsd/boot/defaults/
+/rootfs-freebsd/var/
+!/rootfs-freebsd/bin/run-weston
 
 # .gitkeep сохраняют САМИ каталоги (git не хранит пустые папки). Иначе на свежем
 # клоне/в CI каталогов lib64, sbin, usr/local/{bin,lib,libexec} не будет, и сборка

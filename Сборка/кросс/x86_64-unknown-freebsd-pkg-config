@@ -1,0 +1,19 @@
+#!/bin/sh
+# Кросс-pkg-config для FreeBSD sysroot.
+# ВАЖНО: во FreeBSD .pc-файлы лежат в libdata/pkgconfig (не в lib/pkgconfig).
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+SYSROOT="${FREEBSD_SYSROOT:-$ROOT/Сборка/sysroot-freebsd}"
+# pkgconf портит многобайтные UTF-8 пути (кириллица «Сборка») при экранировании
+# в --cflags → используем ASCII-симлинк .freebsd-sysroot в корне репозитория.
+if [ -L "$ROOT/.freebsd-sysroot" ] || [ -d "$ROOT/.freebsd-sysroot" ]; then
+    SYSROOT="$ROOT/.freebsd-sysroot"
+fi
+
+export PKG_CONFIG_DIR=""
+export PKG_CONFIG_SYSROOT_DIR="$SYSROOT"
+export PKG_CONFIG_LIBDIR="$SYSROOT/usr/local/libdata/pkgconfig:$SYSROOT/usr/local/share/pkgconfig:$SYSROOT/usr/libdata/pkgconfig"
+
+exec pkg-config "$@"

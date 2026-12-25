@@ -1,0 +1,8 @@
+#!/bin/sh
+# Архиватор/ранлиб/strip для кросс-сборки под FreeBSD (предпочитает llvm-*,
+# при их отсутствии использует системные GNU binutils — они понимают ELF64 FreeBSD).
+TOOL="$(basename "$0" | sed 's/^x86_64-unknown-freebsd-//')"
+if command -v "llvm-$TOOL" >/dev/null 2>&1; then
+    exec "llvm-$TOOL" "$@"
+fi
+exec "$TOOL" "$@"

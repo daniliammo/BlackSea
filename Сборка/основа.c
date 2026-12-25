@@ -31,9 +31,13 @@
 // Абсолютный путь к корню репозитория (родитель каталога Сборка).
 static char КОРЕНЬ[PATH_MAX];
 
-// Флаг «не собирать ядро, использовать уже готовый boot/bzImage»
+// Флаг «не собирать ядро, использовать уже готовый boot/bzImage или boot-freebsd/kernel»
 // (--no-kernel / --без-ядра, или NO_KERNEL=1).
 static int пропустить_ядро = 0;
+
+// Целевое ядро: 0 = Linux (по умолчанию), 1 = FreeBSD (кросс-сборка).
+// Задаётся флагом --kernel=linux|freebsd / --ядро=linux|freebsd или KERNEL=...
+static int целевое_freebsd = 0;
 
 // ---------------------------------------------------------------------------
 // Цветной вывод (ANSI). Цвета включаются, только если поток — терминал и не
@@ -418,10 +422,60 @@ static int собрать_модуль(const char *имя) {
     }
 
     // sbase: переносимые POSIX-утилиты, собираются в один multicall-бинарник
-    // sbase-box. Кладём бинарник в /bin/sbase-box (через добавить_программу.sh,
-    // чтобы досеять зависимости) и раскладываем симлинки через `sbase-box -i`.
+    // sbase-box. Для Linux собираем нативно; для FreeBSD кросс-компилируем в
+    // отдельном каталоге Сборка/obj-freebsd/sbase (чтобы не смешивать .o) и
+    // создаём симлинки без запуска FreeBSD-бинарника на Linux-хосте.
     if (strcmp(имя, "sbase") == 0) {
-        int код = запустить_make(имя, "sbase-box");
+        if (целевое_freebsd) {
+            char команда[PATH_MAX * 2 + 512];
+            snprintf(команда, sizeof(команда),
+                     "rm -rf \"%s/Сборка/obj-freebsd/sbase\" && "
+                     "mkdir -p \"%s/Сборка/obj-freebsd\" && "
+                     "cp -a \"%s/Программы/sbase\" \"%s/Сборка/obj-freebsd/sbase\" && "
+                     "find \"%s/Сборка/obj-freebsd/sbase\" \\( -name '*.o' -o -name '*.a' \\) -delete && "
+                     "make -C \"%s/Сборка/obj-freebsd/sbase\" clean >/dev/null 2>&1 || true",
+                     КОРЕНЬ, КОРЕНЬ, КОРЕНЬ, КОРЕНЬ, КОРЕНЬ, КОРЕНЬ);
+            if (код_возврата(выполнить_систему(команда)) != 0) {
+                ошибка("sbase (freebsd): не удалось подготовить рабочий каталог");
+                return 1;
+            }
+            snprintf(команда, sizeof(команда),
+                     "make -C \"%s/Сборка/obj-freebsd/sbase\" -j$(nproc) "
+                     "CC=\"%s/Сборка/кросс/x86_64-unknown-freebsd-gcc\" "
+                     "AR=\"%s/Сборка/кросс/x86_64-unknown-freebsd-ar\" "
+                     "RANLIB=\"%s/Сборка/кросс/x86_64-unknown-freebsd-ranlib\" "
+                     "CFLAGS=\"-O2 -D__BSD_VISIBLE=1\" "
+                     "LDFLAGS=\"-s\" sbase-box",
+                     КОРЕНЬ, КОРЕНЬ, КОРЕНЬ, КОРЕНЬ);
+            int код = код_возврата(выполнить_систему(команда));
+            if (код != 0) {
+                ошибка("sbase (freebsd): make sbase-box завершился с кодом %d", код);
+                return код ? код : 1;
+            }
+            char путь_бокса[PATH_MAX];
+            snprintf(путь_бокса, sizeof(путь_бокса),
+                     "%s/Сборка/obj-freebsd/sbase/sbase-box", КОРЕНЬ);
+            if (установить_через_скрипт(путь_бокса, "/bin/sbase-box") != 0)
+                return 1;
+            // Запустить FreeBSD sbase-box -i на Linux нельзя → создаём симлинки
+            // по списку утилитных *.c, содержащих ^main (как scripts/mkbox).
+            snprintf(команда, sizeof(команда),
+                     "ln -sf sbase-box \"%s/rootfs-freebsd/bin/[\" && "
+                     "for f in $(cd \"%s/Программы/sbase\" && grep -l '^main' *.c); do "
+                     "  name=\"${f%%.c}\"; [ \"$name\" = xinstall ] && name=install; "
+                     "  ln -sf sbase-box \"%s/rootfs-freebsd/bin/$name\"; "
+                     "done",
+                     КОРЕНЬ, КОРЕНЬ, КОРЕНЬ);
+            код = код_возврата(выполнить_систему(команда));
+            if (код != 0) {
+                ошибка("sbase (freebsd): создание симлинков завершилось с кодом %d", код);
+                return код ? код : 1;
+            }
+            успех("rootfs-freebsd/bin (sbase-box + симлинки)");
+            return 0;
+        }
+
+        int код = запустить_make(имя, "LDFLAGS=-s sbase-box");
         if (код != 0)
             return код;
         if (установить_через_скрипт("sbase-box", "/bin/sbase-box") != 0)
@@ -461,11 +515,18 @@ static int собрать_модуль(const char *имя) {
         return 0;
     }
 
-    int код = запустить_make(имя, NULL);  // остальные программы — полная сборка
-    if (код != 0)
-        return код;
-
     if (strcmp(имя, "Инициализация") == 0) {
+        if (целевое_freebsd) {
+            int код_ф = запустить_make(имя, "TARGET_ARCH=x86_64-unknown-freebsd");
+            if (код_ф != 0)
+                return код_ф;
+            if (установить_через_скрипт("Собранное/init-x86_64-unknown-freebsd", "/sbin/init") != 0)
+                return 1;
+            return 0;
+        }
+        int код_л = запустить_make(имя, NULL);
+        if (код_л != 0)
+            return код_л;
         // Кладём в /sbin/init — ДЕФОЛТНЫЙ путь ядра. Встроенный в ядро cmdline
         // (CONFIG_CMDLINE, см. Сборка/ядро.config) НЕ содержит init=, а UEFI
         // грузит BOOTX64.EFI напрямую (startup.nsh не выполняется). Значит ядро
@@ -480,6 +541,15 @@ static int собрать_модуль(const char *имя) {
             return 1;
         return 0;
     }
+
+    int код = запустить_make(имя, NULL);  // остальные программы — полная сборка
+    if (код != 0)
+        return код;
+
+    // В режиме кросс-сборки под FreeBSD хостовый бинарник ТранспиляторКонда
+    // нужен только на хосте — в rootfs-freebsd его не устанавливаем.
+    if (целевое_freebsd && strcmp(имя, "ТранспиляторКонда") == 0)
+        return 0;
 
     return установить_из_собранное();
 }
@@ -530,6 +600,20 @@ static void собрать_программу(const char *каталог_про�
 static int построить_программы(void) {
     char каталог_программ[PATH_MAX];
     snprintf(каталог_программ, sizeof(каталог_программ), "%s/Программы", КОРЕНЬ);
+
+    // Для кросс-сборки под FreeBSD сначала готовим sysroot (base.txz + .pkg
+    // dev-пакеты weston + meson-freebsd.ini) — идемпотентно.
+    if (целевое_freebsd) {
+        инфо("Готовлю кросс-sysroot FreeBSD…");
+        int r = запустить_скрипт("подготовить-freebsd-sysroot.sh");
+        if (прервано)
+            return 130;
+        if (r != 0) {
+            ошибка("подготовить-freebsd-sysroot.sh завершился с кодом %d", r);
+            отметить_ошибку("sysroot-freebsd", "подготовка sysroot не удалась");
+            return 1;
+        }
+    }
 
     // ХОЙСТ: ТранспиляторКонда собираем ПЕРВЫМ, ДО общего цикла. От него зависит
     // «Инициализация» (init теперь на Konda: её Makefile зовёт собранный
@@ -607,12 +691,47 @@ static int построить_программы(void) {
         if (strcmp(имя, "ТранспиляторКонда") == 0)
             continue;
 
-        // Пропуск сборки ядра по флагу --no-kernel / --без-ядра: берём готовый
-        // boot/bzImage (его наличие уже проверено на старте в main).
-        if (пропустить_ядро && strcmp(имя, "Ядро") == 0) {
-            пропуск("Ядро (--no-kernel: использую готовый boot/bzImage)");
-            пропущено_счёт++;
-            continue;
+        // Разделение по целевому ядру (--kernel=linux vs --kernel=freebsd):
+        if (целевое_freebsd) {
+            if (strcmp(имя, "Ядро") == 0 || strcmp(имя, "ubase") == 0) {
+                пропуск("%s (только для --kernel=linux)", имя);
+                пропущено_счёт++;
+                continue;
+            }
+            if (strcmp(имя, "ЯдроFreeBSD") == 0) {
+                if (пропустить_ядро) {
+                    пропуск("ЯдроFreeBSD (--no-kernel: использую готовый boot-freebsd/kernel)");
+                    пропущено_счёт++;
+                    continue;
+                }
+                инфо("Собираю: ЯдроFreeBSD (freebsd-src / make.py)");
+                int r = запустить_скрипт("собрать-ядро-freebsd.sh");
+                if (прервано)
+                    break;
+                if (r != 0) {
+                    ошибка("ЯдроFreeBSD не собрано (код %d) — продолжаю", r);
+                    char причина[64];
+                    snprintf(причина, sizeof(причина), "собрать-ядро-freebsd.sh, код %d", r);
+                    отметить_ошибку("ЯдроFreeBSD", причина);
+                    continue;
+                }
+                успех("готово: ЯдроFreeBSD");
+                собрано_счёт++;
+                continue;
+            }
+        } else {
+            if (strcmp(имя, "ЯдроFreeBSD") == 0) {
+                пропуск("ЯдроFreeBSD (только для --kernel=freebsd)");
+                пропущено_счёт++;
+                continue;
+            }
+            // Пропуск сборки ядра по флагу --no-kernel / --без-ядра: берём готовый
+            // boot/bzImage (его наличие уже проверено на старте в main).
+            if (пропустить_ядро && strcmp(имя, "Ядро") == 0) {
+                пропуск("Ядро (--no-kernel: использую готовый boot/bzImage)");
+                пропущено_счёт++;
+                continue;
+            }
         }
 
         // Остальное собираем общим помощником (make-модули: Ядро, sbase, ubase,
@@ -652,7 +771,7 @@ static int запустить_скрипт(const char *имя_скрипта) {
 }
 
 static int создать_образ(void) {
-    return запустить_скрипт("создать_образ.sh");
+    return запустить_скрипт(целевое_freebsd ? "создать_образ_freebsd.sh" : "создать_образ.sh");
 }
 
 static int конвертировать_образ(void) {
@@ -665,11 +784,29 @@ static void напечатать_помощь(const char *программа) {
     printf("Использование: %s [флаги]\n"
            "\n"
            "Флаги:\n"
-           "  --no-kernel, --без-ядра   не собирать ядро, использовать готовый boot/bzImage\n"
+           "  --kernel=linux|freebsd    выбрать целевое ядро (по умолчанию linux)\n"
+           "  --ядро=linux|freebsd      то же, на русском\n"
+           "  --no-kernel, --без-ядра   не собирать ядро, использовать готовый образ в boot/\n"
            "  -h, --help, --помощь      показать эту справку\n"
            "\n"
-           "Через make:  make NO_KERNEL=1   или   make ARGS=--без-ядра\n",
+           "Через make:\n"
+           "  make                      Linux (по умолчанию)\n"
+           "  make KERNEL=freebsd       кросс-сборка под FreeBSD (amd64)\n"
+           "  make NO_KERNEL=1          пропуск сборки ядра (работает с обоими ядрами)\n",
            программа);
+}
+
+static int задать_целевое_ядро(const char *значение) {
+    if (strcmp(значение, "linux") == 0 || strcmp(значение, "линукс") == 0) {
+        целевое_freebsd = 0;
+        return 0;
+    }
+    if (strcmp(значение, "freebsd") == 0 || strcmp(значение, "фрибсд") == 0) {
+        целевое_freebsd = 1;
+        return 0;
+    }
+    ошибка("неизвестное ядро '%s' (допустимо: linux | freebsd)", значение);
+    return 1;
 }
 
 int main(int argc, char **argv) {
@@ -697,9 +834,29 @@ int main(int argc, char **argv) {
     if (env_no_kernel && strcmp(env_no_kernel, "1") == 0)
         пропустить_ядро = 1;
 
+    const char *env_kernel = getenv("TARGET_KERNEL");
+    if (!env_kernel || !env_kernel[0])
+        env_kernel = getenv("KERNEL");
+    if (env_kernel && env_kernel[0]) {
+        if (задать_целевое_ядро(env_kernel) != 0)
+            return 2;
+    }
+
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--no-kernel") == 0 || strcmp(argv[i], "--без-ядра") == 0) {
             пропустить_ядро = 1;
+        } else if (strncmp(argv[i], "--kernel=", 9) == 0) {
+            if (задать_целевое_ядро(argv[i] + 9) != 0)
+                return 2;
+        } else if (strcmp(argv[i], "--kernel") == 0 && i + 1 < argc) {
+            if (задать_целевое_ядро(argv[++i]) != 0)
+                return 2;
+        } else if (strncmp(argv[i], "--ядро=", strlen("--ядро=")) == 0) {
+            if (задать_целевое_ядро(argv[i] + strlen("--ядро=")) != 0)
+                return 2;
+        } else if (strcmp(argv[i], "--ядро") == 0 && i + 1 < argc) {
+            if (задать_целевое_ядро(argv[++i]) != 0)
+                return 2;
         } else if (strcmp(argv[i], "-h") == 0 ||
                    strcmp(argv[i], "--help") == 0 ||
                    strcmp(argv[i], "--помощь") == 0) {
@@ -718,13 +875,33 @@ int main(int argc, char **argv) {
         return 1;
     }
     инфо("Корень репозитория: %s", КОРЕНЬ);
+    инфо("Целевое ядро: %s", целевое_freebsd ? "FreeBSD (кросс amd64)" : "Linux (x86_64)");
+
+    // Экспортируем TARGET_KERNEL (и для FreeBSD — PATH с обёртками кросс-тулчейна
+    // и FREEBSD_SYSROOT), чтобы все дочерние скрипты и Makefile работали согласованно.
+    setenv("TARGET_KERNEL", целевое_freebsd ? "freebsd" : "linux", 1);
+    if (целевое_freebsd) {
+        char sysroot[PATH_MAX + 32];
+        snprintf(sysroot, sizeof(sysroot), "%s/Сборка/sysroot-freebsd", КОРЕНЬ);
+        setenv("FREEBSD_SYSROOT", sysroot, 0);
+
+        const char *old_path = getenv("PATH");
+        char new_path[PATH_MAX * 2 + 256];
+        snprintf(new_path, sizeof(new_path), "%s/Сборка/кросс%s%s",
+                 КОРЕНЬ, (old_path && old_path[0]) ? ":" : "", old_path ? old_path : "");
+        setenv("PATH", new_path, 1);
+    }
 
     if (пропустить_ядро) {
         char путь_ядра[PATH_MAX];
-        snprintf(путь_ядра, sizeof(путь_ядра), "%s/boot/bzImage", КОРЕНЬ);
+        if (целевое_freebsd)
+            snprintf(путь_ядра, sizeof(путь_ядра), "%s/boot-freebsd/kernel", КОРЕНЬ);
+        else
+            snprintf(путь_ядра, sizeof(путь_ядра), "%s/boot/bzImage", КОРЕНЬ);
         if (!файл_существует(путь_ядра)) {
             ошибка("флаг --no-kernel задан, но готовое ядро не найдено: %s", путь_ядра);
-            ошибка("соберите ядро хотя бы один раз без --no-kernel или положите bzImage в boot/");
+            ошибка("соберите ядро хотя бы один раз без --no-kernel или положите его в %s",
+                   целевое_freebsd ? "boot-freebsd/kernel" : "boot/bzImage");
             return 1;
         }
         инфо("Режим --no-kernel: сборка ядра пропущена, используется %s", путь_ядра);

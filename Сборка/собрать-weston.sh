@@ -11,18 +11,30 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="$ROOT/Программы/weston"
-BUILD="$SRC/build"          # каталог сборки (в .gitignore weston)
+TARGET_KERNEL="${TARGET_KERNEL:-linux}"
+SYSROOT="${FREEBSD_SYSROOT:-$ROOT/Сборка/sysroot-freebsd}"
 PREFIX="/usr/local"          # ЛОГИЧЕСКИЙ префикс: RUNPATH и абсолютные пути хелперов
                              # weston зашиты сюда (в rootfs целевой ОС /usr/local есть).
-                             # В РЕАЛЬНЫЙ /usr/local хоста НИЧЕГО не ставим — установка
-                             # идёт в staging ($STAGE) через DESTDIR, без sudo и без
-                             # засорения системных каталогов.
+if [[ "$TARGET_KERNEL" == "freebsd" ]]; then
+    BUILD="$SRC/build-freebsd"
+    ROOTFS_DIR="$ROOT/rootfs-freebsd"
+    LIBDIR="$PREFIX/lib"
+    CROSS_FILE="$SYSROOT/meson-freebsd.ini"
+    MESON_CROSS_OPTS="--cross-file=$CROSS_FILE -Dlibdir=lib -Db_lundef=false"
+else
+    BUILD="$SRC/build"       # каталог сборки (в .gitignore weston)
+    ROOTFS_DIR="$ROOT/rootfs"
+    LIBDIR="$PREFIX/lib/x86_64-linux-gnu"
+    MESON_CROSS_OPTS=""
+fi
 STAGE="$BUILD/stage"         # staging-каталог установки (пользовательский; = $DESTDIR)
 # Лёгкий набор опций по умолчанию: цель — DRM-десктоп (pixman/GL), без удалёнок,
 # X11, Lua-шелла и тест/демо-клиентов. Каждый пункт тянет свои dev-зависимости —
 # отключение делает сборку и надёжнее (не падает без liblua/freerdp/…), и легче.
 # Полностью переопределяется: WESTON_MESON_OPTS="-Dfoo=bar ...".
 DEFAULT_MESON_OPTS="
+  -Dbuildtype=release
+  -Dstrip=true
   -Dbackend-x11=false
   -Dbackend-headless=false
   -Dxwayland=false
@@ -174,69 +186,63 @@ fi
 # meson (>= MESON_MIN, см. проверку версий выше), а он это делает сам — проверено
 # на 1.10.1: reconfigure проходит без патча. Старьё не поддерживаем принципиально.)
 
-# Форсим wayland-стек из subproject'ов (независимость от версий хоста) и гасим
-# необязательную обвязку wayland (docs/тесты/DTD-валидация тянут doxygen/xmlto/
-# libxml2 — они тут не нужны и только добавляют зависимости хоста).
-FORCE_FALLBACK="--force-fallback-for=wayland,wayland-protocols"
-SUBPROJ_OPTS="
-  -Dwayland:documentation=false
-  -Dwayland:dtd_validation=false
-  -Dwayland:tests=false
-  -Dwayland-protocols:tests=false
-"
+# Форсим wayland-стек из subproject'ов для Linux (независимость от старых пакетов
+# хоста). Для кросс-сборки под FreeBSD все нужные свежие версии (wayland 1.26,
+# wayland-protocols 1.50, libdisplay-info 0.4) уже лежат в FreeBSD sysroot.
+if [[ "$TARGET_KERNEL" == "freebsd" ]]; then
+    FORCE_FALLBACK=""
+    SUBPROJ_OPTS=""
+else
+    FORCE_FALLBACK="--force-fallback-for=wayland,wayland-protocols"
+    SUBPROJ_OPTS="
+      -Dwayland:documentation=false
+      -Dwayland:dtd_validation=false
+      -Dwayland:tests=false
+      -Dwayland-protocols:tests=false
+    "
+fi
 
 # 1. Конфигурация meson (идемпотентно) и сборка.
-info "Конфигурирую weston (meson, prefix=$PREFIX)…"
+if [[ "$TARGET_KERNEL" == "freebsd" ]]; then
+    [[ -f "$CROSS_FILE" ]] || { err "нет cross-file $CROSS_FILE — запусти Сборка/подготовить-freebsd-sysroot.sh"; exit 1; }
+    info "Конфигурирую weston (meson, кросс под FreeBSD, prefix=$PREFIX)…"
+else
+    info "Конфигурирую weston (meson, prefix=$PREFIX)…"
+fi
 # meson-info появляется только после успешной конфигурации. Если его нет
 # (первый запуск или прошлый setup упал) — конфигурируем заново с чистого листа.
 if [[ -d "$BUILD/meson-info" ]]; then
-    # Пытаемся переконфигурировать инкрементально. НО если build-каталог остался
-    # от СТАРОЙ версии скрипта (без wayland-subproject'а), meson не знает опций
-    # -Dwayland:* / -Dwayland-protocols:* и падает «Unknown option: wayland:…».
-    # На чистом клоне (CI) этой проблемы нет, а на локальной машине со старым
-    # build/ — есть. Ловим сбой и переконфигурируем начисто.
-    meson setup --reconfigure "$BUILD" "$SRC" --prefix="$PREFIX" $FORCE_FALLBACK $SUBPROJ_OPTS $MESON_OPTS || {
+    meson setup --reconfigure "$BUILD" "$SRC" --prefix="$PREFIX" $MESON_CROSS_OPTS $FORCE_FALLBACK $SUBPROJ_OPTS $MESON_OPTS || {
         info "reconfigure не удался (старый build-каталог?) — конфигурирую начисто…"
         rm -rf "$BUILD"
-        meson setup "$BUILD" "$SRC" --prefix="$PREFIX" $FORCE_FALLBACK $SUBPROJ_OPTS $MESON_OPTS
+        meson setup "$BUILD" "$SRC" --prefix="$PREFIX" $MESON_CROSS_OPTS $FORCE_FALLBACK $SUBPROJ_OPTS $MESON_OPTS
     }
 else
     rm -rf "$BUILD"
-    meson setup "$BUILD" "$SRC" --prefix="$PREFIX" $FORCE_FALLBACK $SUBPROJ_OPTS $MESON_OPTS
+    meson setup "$BUILD" "$SRC" --prefix="$PREFIX" $MESON_CROSS_OPTS $FORCE_FALLBACK $SUBPROJ_OPTS $MESON_OPTS
 fi
 
-info "Собираю weston (ninja)…"
+info "Собираю weston (ninja, $TARGET_KERNEL)…"
 ninja -C "$BUILD"
 
-# 2. Чистим ПРЕДЫДУЩИЕ установки weston (любых версий) из rootfs. Иначе при смене
-#    версии остаются старые libweston-N.so.* и каталоги модулей libweston-N/, а
-#    добавить_программу.sh подхватывает их по globу libweston-*/ и ругается на
-#    отсутствующие зависимости снятых версий (напр. libweston-16.so.0). Реальный
-#    /usr/local НЕ трогаем (мы туда не ставим); staging пересоздаётся целиком ниже.
-LIBDIR="$PREFIX/lib/x86_64-linux-gnu"   # мультиарх-подпуть (логический, внутри префикса)
-info "Убираю прошлые установки weston из rootfs…"
+# 2. Чистим ПРЕДЫДУЩИЕ установки weston (любых версий) из rootfs.
+info "Убираю прошлые установки weston из $ROOTFS_DIR…"
 # shellcheck disable=SC2086  # намеренный glob-разворот путей weston
-rm -rf "$ROOT/rootfs$LIBDIR"/libweston-* "$ROOT/rootfs$LIBDIR"/weston \
-       "$ROOT"/rootfs/lib64/libweston-*.so* \
-       "$ROOT"/rootfs/bin/weston "$ROOT"/rootfs/bin/weston-* \
-       "$ROOT"/rootfs/usr/local/libexec/weston-*
+rm -rf "$ROOTFS_DIR$LIBDIR"/libweston-* "$ROOTFS_DIR$LIBDIR"/weston \
+       "$ROOTFS_DIR"/lib64/libweston-*.so* "$ROOTFS_DIR"/lib/libweston-*.so* \
+       "$ROOTFS_DIR"/bin/weston "$ROOTFS_DIR"/bin/weston-* \
+       "$ROOTFS_DIR"/usr/local/libexec/weston-*
 
-# 3. Установка в STAGING ($STAGE), НЕ в системный /usr/local. meson сконфигурирован
-#    с --prefix=/usr/local, поэтому RUNPATH и абсолютные пути хелперов в бинарниках
-#    зашиты как /usr/local/... (это верно для целевой ОС, где /usr/local есть в
-#    rootfs). DESTDIR лишь СМЕЩАЕТ место записи на хосте → всё ложится в
-#    $STAGE/usr/local/... . Без sudo, без засорения системы.
+# 3. Установка в STAGING ($STAGE), НЕ в системный /usr/local.
 info "Устанавливаю weston в staging ($STAGE)…"
 rm -rf "$STAGE"
 DESTDIR="$STAGE" ninja -C "$BUILD" install
 STAGED="$STAGE$PREFIX"                  # = $STAGE/usr/local
 
-# 4. Раскладка в rootfs. добавить_программу.sh с DESTDIR=$STAGE: срезает staging-
-#    префикс, кладёт бинарники по ЛОГИЧЕСКИМ путям /usr/local/*, тянет зависимости
-#    в lib64 (ldd находит staged-либы через LD_LIBRARY_PATH) и авто-подхватывает
-#    каталоги модулей weston (libweston-*/, weston/) по RUNPATH.
-info "Раскладываю weston в rootfs…"
-DESTDIR="$STAGE" "$ROOT/добавить_программу.sh" \
+# 4. Раскладка в rootfs.
+info "Раскладываю weston в $ROOTFS_DIR…"
+TARGET_KERNEL="$TARGET_KERNEL" FREEBSD_SYSROOT="$SYSROOT" \
+    DESTDIR="$STAGE" "$ROOT/добавить_программу.sh" \
     "$STAGED/bin/weston" \
     "$STAGED/bin/weston-terminal" \
     "$STAGED/libexec/weston-desktop-shell" \
@@ -244,7 +250,7 @@ DESTDIR="$STAGE" "$ROOT/добавить_программу.sh" \
 
 # 5. Иконки/данные weston (их добавить_программу.sh не копирует) — из staging.
 info "Копирую данные weston (иконки)…"
-mkdir -p "$ROOT/rootfs$PREFIX/share/weston"
-cp -a "$STAGED/share/weston/." "$ROOT/rootfs$PREFIX/share/weston/"
+mkdir -p "$ROOTFS_DIR$PREFIX/share/weston"
+cp -a "$STAGED/share/weston/." "$ROOTFS_DIR$PREFIX/share/weston/"
 
-info "weston собран (staging, без sudo) и разложен в rootfs."
+info "weston собран ($TARGET_KERNEL, staging, без sudo) и разложен в $ROOTFS_DIR."

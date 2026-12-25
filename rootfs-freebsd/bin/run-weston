@@ -1,0 +1,14 @@
+#!/bin/sh
+# Запуск weston на минимальной FreeBSD-системе: единственный пользователь root,
+# без dbus/logind. Во FreeBSD /dev/pts встроен в devfs — монтировать devpts не нужно.
+
+set -eu
+
+export XDG_RUNTIME_DIR=/run/user/0
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 0700 "$XDG_RUNTIME_DIR"
+
+# Встроенный бэкенд libseat (FreeBSD VT, без демона seatd; требует root).
+export LIBSEAT_BACKEND=builtin
+
+exec /usr/local/bin/weston --renderer=pixman "$@"

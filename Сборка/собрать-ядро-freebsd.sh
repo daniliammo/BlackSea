@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+#
+# собрать-ядро-freebsd.sh — кросс-сборка ядра FreeBSD amd64 из субмодуля
+# Программы/ЯдроFreeBSD (freebsd-src) прямо на Linux-хосте через штатный
+# tools/build/make.py (clang + ld.lld, авто-бутстрап bmake).
+#
+# Концепция как в Linux: БЕЗ initramfs (MD_ROOT не используется), ядро
+# напрямую монтирует корневой раздел UFS2 и запускает /sbin/init.
+# Результат:
+#   boot-freebsd/kernel      — собранное ядро FreeBSD (BLACKSEA)
+#   boot-freebsd/loader.efi  — UEFI-загрузчик из sysroot-freebsd/boot/loader.efi
+#
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SRC="$ROOT/Программы/ЯдроFreeBSD"
+OBJ_DIR="${FREEBSD_OBJ_DIR:-$ROOT/Сборка/obj-freebsd}"
+SYSROOT="${FREEBSD_SYSROOT:-$ROOT/Сборка/sysroot-freebsd}"
+OUT_DIR="$ROOT/boot-freebsd"
+CONF_SRC="$ROOT/Сборка/ядро-freebsd.conf"
+CONF_NAME="BLACKSEA"
+
+info() { printf '\033[1;34m»\033[0m %s\n' "$*"; }
+ok()   { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
+err()  { printf '\033[1;31m✗\033[0m %s\n' "$*" >&2; }
+
+[[ -f "$SRC/tools/build/make.py" ]] || {
+    err "нет исходников FreeBSD: $SRC (субмодуль Программы/ЯдроFreeBSD не инициализирован?)"
+    exit 1
+}
+[[ -f "$CONF_SRC" ]] || { err "нет конфига ядра: $CONF_SRC"; exit 1; }
+
+for tool in python3 clang clang++ clang-cpp ld.lld; do
+    command -v "$tool" >/dev/null || {
+        err "не найден '$tool' (для кросс-сборки ядра FreeBSD нужны clang + lld + python3)"
+        exit 1
+    }
+done
+
+mkdir -p "$OBJ_DIR" "$OUT_DIR"
+
+# bmake портит многобайтные UTF-8 байты кириллицы («Сборка», «Программы/ЯдроFreeBSD»)
+# при экранировании PATH= → используем ASCII-симлинки в корне репозитория.
+ln -sfn "Программы/ЯдроFreeBSD" "$ROOT/.freebsd-src"
+ln -sfn "Сборка/obj-freebsd" "$ROOT/.freebsd-obj"
+ASCII_SRC="$ROOT/.freebsd-src"
+ASCII_OBJ="$ROOT/.freebsd-obj"
+
+# Конфиг кладём во временную копию в sys/amd64/conf/BLACKSEA и убираем по EXIT,
+# чтобы субмодуль Программы/ЯдроFreeBSD оставался чистым в git.
+CONF_DST="$ASCII_SRC/sys/amd64/conf/$CONF_NAME"
+cleanup() { rm -f "$CONF_DST"; }
+trap cleanup EXIT
+cp "$CONF_SRC" "$CONF_DST"
+
+# Обёртки для хостовых компиляторов (bootstrap-tools на свежем Linux/glibc 2.43):
+#   • CC: в glibc 2.43 C23 strchr/strstr возвращают `const char *` → отключаем
+#     -Werror=incompatible-pointer-types-discards-qualifiers на upstream-утилитах;
+#   • CXX: в glibc 2.43 bits/struct_mutex.h использует поле `short __unused;`,
+#     а cross-build/include/linux/sys/cdefs.h определяет `#define __unused ...` →
+#     прединклюд <bits/thread-shared-types.h> ДО cdefs.h снимает конфликт.
+HOST_CC_WRAP="$ASCII_OBJ/host-clang.sh"
+cat > "$HOST_CC_WRAP" <<EOF
+#!/bin/sh
+exec "$(command -v clang)" "\$@" -Wno-error=incompatible-pointer-types-discards-qualifiers
+EOF
+chmod +x "$HOST_CC_WRAP"
+
+HOST_CXX_WRAP="$ASCII_OBJ/host-clangxx.sh"
+cat > "$HOST_CXX_WRAP" <<EOF
+#!/bin/sh
+exec "$(command -v clang++)" -include bits/thread-shared-types.h "\$@"
+EOF
+chmod +x "$HOST_CXX_WRAP"
+
+MAKE_PY=(
+    env MAKEOBJDIRPREFIX="$ASCII_OBJ"
+    CC="$HOST_CC_WRAP"
+    CXX="$HOST_CXX_WRAP"
+    python3 "$ASCII_SRC/tools/build/make.py"
+    --host-compiler-type=clang
+    --cross-bindir="$(dirname "$(command -v clang)")"
+    --no-clean
+    TARGET=amd64
+    TARGET_ARCH=amd64
+    BUILD_WITH_STRICT_TMPPATH=0
+    XAR="$(command -v ar)"
+    XNM="$(command -v nm)"
+    XOBJCOPY="$(command -v objcopy)"
+    XSIZE="$(command -v size)"
+    XSTRINGS="$(command -v strings)"
+    XSTRIPBIN="$(command -v strip)"
+    -DWITH_DISK_IMAGE_TOOLS_BOOTSTRAP
+    -DWITHOUT_WERROR
+    -DWITHOUT_SYSTEM_COMPILER
+    -DWITHOUT_SYSTEM_LINKER
+    -DWITHOUT_CROSS_COMPILER
+    -DWITHOUT_CLANG
+    -DWITHOUT_CLANG_BOOTSTRAP
+    -DWITHOUT_LLD
+    -DWITHOUT_LLD_BOOTSTRAP
+    -DWITHOUT_LLDB
+    -DWITHOUT_LLVM_BINUTILS
+    -DWITHOUT_BOOT
+)
+
+info "FreeBSD: bootstrap-tools (бутстрап bmake, config, mtree, mkimg, dtc)…"
+"${MAKE_PY[@]}" -j"$(nproc)" _worldtmp
+"${MAKE_PY[@]}" -j"$(nproc)" _legacy
+
+# bmake портит кириллицу в ${WORLDTMP}/legacy/bin при формировании PATH, поэтому
+# пробрасываем этот каталог через ASCII-симлинк .freebsd-tools в PATH заранее.
+LEGACY_BIN="$(find "$OBJ_DIR" -path '*/amd64.amd64/tmp/legacy/bin' -type d 2>/dev/null | head -n1)"
+if [[ -n "$LEGACY_BIN" ]]; then
+    ln -sfn "$LEGACY_BIN" "$ROOT/.freebsd-tools"
+    export PATH="$ROOT/.freebsd-tools:$PATH"
+fi
+
+"${MAKE_PY[@]}" -j"$(nproc)" _bootstrap-tools
+
+# Обновляем симлинк после _bootstrap-tools (на случай первого прогона).
+LEGACY_BIN="$(find "$OBJ_DIR" -path '*/amd64.amd64/tmp/legacy/bin' -type d 2>/dev/null | head -n1)"
+if [[ -n "$LEGACY_BIN" ]]; then
+    ln -sfn "$LEGACY_BIN" "$ROOT/.freebsd-tools"
+    export PATH="$ROOT/.freebsd-tools:$PATH"
+fi
+
+info "FreeBSD: buildkernel (KERNCONF=$CONF_NAME, NO_MODULES=yes, без initramfs)…"
+"${MAKE_PY[@]}" -j"$(nproc)" buildkernel KERNCONF="$CONF_NAME" NO_MODULES=yes
+
+# Находим собранный kernel внутри MAKEOBJDIRPREFIX (используем реальный $OBJ_DIR,
+# т.к. find не заходит в симлинк $ASCII_OBJ без слэша).
+BUILT_KERNEL="$(find "$OBJ_DIR" -path "*/sys/$CONF_NAME/kernel" -type f 2>/dev/null | head -n1)"
+if [[ -z "$BUILT_KERNEL" || ! -f "$BUILT_KERNEL" ]]; then
+    err "не найден собранный kernel в $OBJ_DIR"
+    exit 1
+fi
+
+cp -f "$BUILT_KERNEL" "$OUT_DIR/kernel"
+chmod 0755 "$OUT_DIR/kernel"
+ok "boot-freebsd/kernel ($(du -h "$OUT_DIR/kernel" | cut -f1))"
+
+# Загрузчик loader.efi (UEFI → /boot/kernel/kernel).
+if [[ -f "$SYSROOT/boot/loader.efi" ]]; then
+    cp -f "$SYSROOT/boot/loader.efi" "$OUT_DIR/loader.efi"
+    chmod 0644 "$OUT_DIR/loader.efi"
+    ok "boot-freebsd/loader.efi"
+else
+    err "внимание: нет $SYSROOT/boot/loader.efi — запусти Сборка/подготовить-freebsd-sysroot.sh"
+fi
