@@ -116,4 +116,18 @@ info "Устанавливаю zsh и симлинк /bin/sh в $ROOTFS_DIR…"
 TARGET_KERNEL="$TARGET_KERNEL" FREEBSD_SYSROOT="$SYSROOT" \
     INSTALL_AS="/bin/zsh" "$ROOT/добавить_программу.sh" "$BUILD/Src/zsh"
 ln -sf zsh "$ROOTFS_DIR/bin/sh"
+
+# 5. Минимальная база terminfo для Linux (без неё ncurses/libtinfo не знает
+#    escape-кодов TERM=linux/xterm и Backspace в zsh печатает пробелы).
+if [[ "$TARGET_KERNEL" != "freebsd" ]]; then
+    for ti_entry in d/dumb l/linux v/vt100 v/vt220 x/xterm x/xterm-256color; do
+        for ti_base in /usr/share/terminfo /lib/terminfo /etc/terminfo; do
+            if [[ -f "$ti_base/$ti_entry" ]]; then
+                mkdir -p "$ROOTFS_DIR/usr/share/terminfo/$(dirname "$ti_entry")"
+                cp -L "$ti_base/$ti_entry" "$ROOTFS_DIR/usr/share/terminfo/$ti_entry"
+                break
+            fi
+        done
+    done
+fi
 info "готово: /bin/zsh и /bin/sh → zsh ($TARGET_KERNEL)"

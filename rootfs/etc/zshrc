@@ -1,0 +1,12 @@
+# Системная конфигурация zsh для ОС «Чёрное Море».
+bindkey -e
+bindkey '^?' backward-delete-char
+bindkey '^H' backward-delete-char
+bindkey '^[[3~' delete-char
+bindkey '^[[H' beginning-of-line
+bindkey '^[[F' end-of-line
+bindkey '^[[1~' beginning-of-line
+bindkey '^[[4~' end-of-line
+
+PROMPT='%n@%m:%~# '
+export PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"

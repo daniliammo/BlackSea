@@ -100,6 +100,8 @@ dkms.conf
 /rootfs/usr/local/lib/*
 # рантайм-кэши (fontconfig и пр.), генерятся на лету
 /rootfs/var/
+# база terminfo копируется при сборке zsh
+/rootfs/usr/share/terminfo/
 # Исходные скрипты, лежащие среди артефактов, — сохраняем:
 !/rootfs/bin/run-weston
 !/rootfs/bin/ldd
@@ -110,6 +112,7 @@ dkms.conf
 /rootfs-freebsd/lib/*
 /rootfs-freebsd/libexec/*
 /rootfs-freebsd/usr/lib/*
+/rootfs-freebsd/usr/share/
 /rootfs-freebsd/usr/local/bin/*
 /rootfs-freebsd/usr/local/sbin/*
 /rootfs-freebsd/usr/local/libexec/*
@@ -117,7 +120,9 @@ dkms.conf
 /rootfs-freebsd/usr/local/share/
 /rootfs-freebsd/usr/local/etc/
 /rootfs-freebsd/boot/kernel/
+/rootfs-freebsd/boot/lua/
 /rootfs-freebsd/boot/defaults/
+/rootfs-freebsd/boot/device.hints
 /rootfs-freebsd/var/
 !/rootfs-freebsd/bin/run-weston
 

@@ -48,6 +48,28 @@ if [[ -d "$SYSROOT" ]]; then
     mkdir -p "$ROOTFS_DIR/libexec" "$ROOTFS_DIR/lib" "$ROOTFS_DIR/sbin" \
              "$ROOTFS_DIR/bin" "$ROOTFS_DIR/boot/kernel" "$ROOTFS_DIR/boot/defaults"
 
+    # Скрипты загрузчика FreeBSD (loader.efi требует /boot/lua/loader.lua и
+    # /boot/defaults/loader.conf, иначе падает в интерактивный OK-промпт).
+    if [[ -d "$SYSROOT/boot/lua" ]]; then
+        rm -rf "$ROOTFS_DIR/boot/lua"
+        cp -a "$SYSROOT/boot/lua" "$ROOTFS_DIR/boot/lua"
+    fi
+    if [[ -d "$SYSROOT/boot/defaults" ]]; then
+        rm -rf "$ROOTFS_DIR/boot/defaults"
+        cp -a "$SYSROOT/boot/defaults" "$ROOTFS_DIR/boot/defaults"
+    fi
+    if [[ -f "$SYSROOT/boot/device.hints" ]]; then
+        cp -f "$SYSROOT/boot/device.hints" "$ROOTFS_DIR/boot/device.hints"
+    fi
+
+    # База termcap для libtinfow/zsh (иначе Backspace/стрелки в консоли ломаются).
+    if [[ -f "$SYSROOT/usr/share/misc/termcap.db" ]]; then
+        mkdir -p "$ROOTFS_DIR/usr/share/misc"
+        cp -f "$SYSROOT/usr/share/misc/termcap.db" "$ROOTFS_DIR/usr/share/misc/termcap.db"
+        [[ -f "$SYSROOT/usr/share/misc/termcap" ]] && \
+            cp -f "$SYSROOT/usr/share/misc/termcap" "$ROOTFS_DIR/usr/share/misc/termcap"
+    fi
+
     # Динамический загрузчик FreeBSD.
     if [[ -f "$SYSROOT/libexec/ld-elf.so.1" ]]; then
         cp -L "$SYSROOT/libexec/ld-elf.so.1" "$ROOTFS_DIR/libexec/ld-elf.so.1"
@@ -103,7 +125,7 @@ if [[ -L "$INIT_BIN" || ! -f "$INIT_BIN" ]] || ! file -b "$INIT_BIN" | grep -q '
     err "rootfs-freebsd/sbin/init отсутствует или не FreeBSD ELF — систему нечем инициализировать."
     exit 1
 fi
-for f in libexec/ld-elf.so.1 lib/libc.so.7 bin/sh bin/zsh bin/sbase-box sbin/mount boot/kernel/kernel; do
+for f in libexec/ld-elf.so.1 lib/libc.so.7 bin/sh bin/zsh bin/sbase-box sbin/mount boot/kernel/kernel boot/lua/loader.lua; do
     [[ -e "$ROOTFS_DIR/$f" ]] || {
         err "в rootfs-freebsd нет '$f' — система не сможет загрузиться."
         exit 1
