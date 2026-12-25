@@ -4,10 +4,6 @@
 [submodule "Программы/Инициализация"]
 	path = Программы/Инициализация
 	url = https://github.com/daniliammo/BlackSeaInit
-[submodule "Программы/busybox"]
-	path = Программы/busybox
-	url = https://git.busybox.net/busybox
-	shallow = true
 [submodule "Программы/Ядро"]
 	path = Программы/Ядро
 	url = https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git
@@ -18,4 +14,16 @@
 [submodule "Программы/weston"]
 	path = Программы/weston
 	url = https://gitlab.freedesktop.org/wayland/weston.git
+	shallow = true
+[submodule "Программы/sbase"]
+	path = Программы/sbase
+	url = https://git.suckless.org/sbase
+	shallow = true
+[submodule "Программы/ubase"]
+	path = Программы/ubase
+	url = https://git.suckless.org/ubase
+	shallow = true
+[submodule "Программы/zsh"]
+	path = Программы/zsh
+	url = https://github.com/zsh-users/zsh.git
 	shallow = true

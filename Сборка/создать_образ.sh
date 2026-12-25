@@ -68,15 +68,14 @@ fi
 # ── Проверка загрузопригодности rootfs ───────────────────────────────────────
 # Ядро грузится голым EFI-stub'ом, cmdline БЕЗ init= (так задумано, см.
 # Сборка/основа.c) — значит ядро первым пробует /sbin/init. Он ОБЯЗАН быть:
-#   1) настоящим ELF, а НЕ симлинком на busybox (частая регрессия: busybox
-#      `make install` делает /sbin/init симлинком → наш init затирается);
+#   1) настоящим ELF, а НЕ симлинком (иначе init может быть затёрт);
 #   2) с живым интерпретатором — динамический загрузчик и libc должны лежать в
 #      /lib64. Иначе execve /sbin/init падает (ENOENT на интерпретатор) и ядро
 #      уходит в перебор /sbin/init → /etc/init → /bin/init и виснет.
 INIT_BIN="$ROOTFS_DIR/sbin/init"
 if [[ -L "$INIT_BIN" ]]; then
-    echo "Ошибка: rootfs/sbin/init — СИМЛИНК (скорее всего на busybox), нужен наш init." >&2
-    echo "        Пересоберите целиком: cd Сборка && make (init кладётся ПОСЛЕ busybox)." >&2
+    echo "Ошибка: rootfs/sbin/init — СИМЛИНК, нужен наш бинарник init." >&2
+    echo "        Пересоберите целиком: cd Сборка && make." >&2
     exit 1
 fi
 if [[ ! -f "$INIT_BIN" ]] || ! file -b "$INIT_BIN" | grep -q ELF; then
@@ -104,9 +103,9 @@ if [[ ! -e "$ROOTFS_DIR/$LOADER_REL" ]]; then
     # Не нашли хостовый загрузчик — не молчим, проверка ниже даст понятную ошибку.
 fi
 
-for f in lib64/ld-linux-x86-64.so.2 lib64/libc.so.6; do
+for f in lib64/ld-linux-x86-64.so.2 lib64/libc.so.6 bin/sh bin/zsh bin/sbase-box bin/ubase-box; do
     [[ -e "$ROOTFS_DIR/$f" ]] || {
-        echo "Ошибка: в rootfs нет '$f' — динамический init/busybox не запустится, ядро зависнет." >&2
+        echo "Ошибка: в rootfs нет '$f' — система не сможет загрузиться (нужны init, sh/zsh, sbase-box, ubase-box и libc)." >&2
         exit 1
     }
 done

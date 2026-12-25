@@ -150,8 +150,7 @@ process_bin() {
 
     # INSTALL_AS — явный путь внутри rootfs (напр. /sbin/init): кладём бинарник
     # ровно туда, минуя эвристику bin/usr-local. rm -f снимает возможный симлинк
-    # (busybox `make install` делает /sbin/init → busybox; без rm cp -L писал бы
-    # ПО симлинку и затирал сам busybox), потом кладём свежий обычный файл.
+    # (без rm cp -L писал бы ПО симлинку и затирал цель), потом кладём свежий файл.
     if [[ -n "$INSTALL_AS" ]]; then
         local out="$ROOTFS_DIR$INSTALL_AS"
         mkdir -p "$(dirname "$out")"
@@ -176,8 +175,8 @@ process_bin() {
         *)            destdir="$BIN_DIR" ;;
     esac
     mkdir -p "$destdir"
-    rm -f "$destdir/$binname"    # снять возможный симлинк (busybox-applet), иначе
-                                 # cp -L писал бы ПО нему и затирал busybox
+    rm -f "$destdir/$binname"    # снять возможный симлинк (applet sbase/ubase), иначе
+                                 # cp -L писал бы ПО нему и затирал multicall-бинарник
     cp -L "$bin" "$destdir/$binname"
     chmod 0755 "$destdir/$binname"
     maybe_strip "$destdir/$binname"

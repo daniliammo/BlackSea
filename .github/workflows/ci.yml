@@ -14,8 +14,8 @@ jobs:
   # ---------------------------------------------------------------------------
   # ОДНО задание: как на обычном ПК — установить зависимости и запустить
   #   cd Сборка && make
-  # Оркестратор Сборка/основа.c сам собирает ядро (bzImage), busybox, init и
-  # weston, раскладывает в rootfs и создаёт образ (создать_образ.sh →
+  # Оркестратор Сборка/основа.c сам собирает ядро (bzImage), sbase, ubase, zsh,
+  # init и weston, раскладывает в rootfs и создаёт образ (создать_образ.sh →
   # конвертировать_образ.sh). VBoxManage на раннере нет — конвертация делает
   # только qcow2 (qemu-img) и не рвётся. Никаких отдельных джобов/артефактов
   # ядра: одна команда, воспроизводимая где угодно.
@@ -36,14 +36,14 @@ jobs:
       # субмодуля init не соберётся («ТранспиляторКонда: No such file», код 127).
       # Прочие Программы/* (KondaFromClang и т.п.) для образа не нужны — основа.c
       # пропускает пустые/неинициализированные каталоги (нет Makefile).
-      - name: Инициализация субмодулей (Ядро, busybox, Инициализация, ТранспиляторКонда, weston)
+      - name: Инициализация субмодулей (Ядро, sbase, ubase, zsh, Инициализация, ТранспиляторКонда, weston)
         run: |
           git submodule update --init --depth 1 \
-            "Программы/Ядро" "Программы/busybox" \
+            "Программы/Ядро" "Программы/sbase" "Программы/ubase" "Программы/zsh" \
             "Программы/Инициализация" "Программы/ТранспиляторКонда" \
             "Программы/weston"
 
-      # Всё, что нужно для ядра + busybox + weston (wayland из subproject'ов) +
+      # Всё, что нужно для ядра + sbase/ubase/zsh + weston (wayland из subproject'ов) +
       # создания образа (loop/parted/mkfs) + qcow2 (qemu-img). ВАЖНО: meson/ninja
       # из apt НЕ ставим — apt их замораживает (Ubuntu 24.04 → meson 1.3.2), а по
       # политике проекта нужен ПОСЛЕДНИЙ тулчейн. Ставим их свежими из PyPI (ниже).
@@ -60,7 +60,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential file binutils ccache \
+            build-essential autoconf file binutils ccache \
             flex bison libssl-dev libelf-dev bc libncurses-dev dwarves cpio kmod \
             pkg-config python3 python3-venv python3-pip \
             libjemalloc2 \
@@ -83,7 +83,7 @@ jobs:
       # его Makefile гейтит явной ошибкой (musttail → гарантированный TCO + полный
       # C23/-std=gnu23, которого нет у gcc-13), и его внутренний cc собирает
       # сгенерированный init.elf под C23. Ставим gcc-15 из ubuntu-toolchain-r/test
-      # и делаем его дефолтным gcc/cc/g++/c++ — тогда ВЕСЬ билд (ядро, busybox,
+      # и делаем его дефолтным gcc/cc/g++/c++ — тогда ВЕСЬ билд (ядро, sbase/ubase/zsh,
       # основа.c, транспилятор, weston) идёт свежим gcc, как на машине разработчика
       # (у неё cc = gcc 15). Раннерный gcc-13 «свежим» уже не считается.
       - name: Свежий gcc-15 (политика проекта; ТранспиляторКонда требует gcc >= 15)
