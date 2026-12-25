@@ -25,8 +25,14 @@ $(TARGET): $(SRC) | check-toolchain
 	mkdir -p Собранное
 	$(CC) $(CFLAGS) $(SRC) -o $(TARGET)
 
+# Дополнительные флаги оркестратору (напр. make NO_KERNEL=1 или make ARGS=--без-ядра).
+ARGS ?=
+ifeq ($(NO_KERNEL),1)
+  ARGS += --no-kernel
+endif
+
 run: $(TARGET)
-	./$(TARGET)
+	./$(TARGET) $(ARGS)
 
 clean:
 	rm -f $(TARGET)
