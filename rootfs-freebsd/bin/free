@@ -1,0 +1,51 @@
+#!/bin/sh
+# free — аналог Linux free (-k / -m / -g / -h) для FreeBSD поверх sysctl.
+set -eu
+
+mode="k"
+for arg in "$@"; do
+    case "$arg" in
+        -b) mode="b" ;;
+        -k) mode="k" ;;
+        -m) mode="m" ;;
+        -g) mode="g" ;;
+        -h) mode="h" ;;
+        -*) echo "Использование: free [-b|-k|-m|-g|-h]" >&2; exit 1 ;;
+    esac
+done
+
+psize=$(/sbin/sysctl -n vm.stats.vm.v_page_size)
+total=$(/sbin/sysctl -n hw.physmem)
+free_p=$(/sbin/sysctl -n vm.stats.vm.v_free_count)
+inact_p=$(/sbin/sysctl -n vm.stats.vm.v_inactive_count)
+active_p=$(/sbin/sysctl -n vm.stats.vm.v_active_count)
+wire_p=$(/sbin/sysctl -n vm.stats.vm.v_wire_count)
+
+free_b=$(( free_p * psize ))
+cache_b=$(( inact_p * psize ))
+used_b=$(( (active_p + wire_p) * psize ))
+avail_b=$(( (free_p + inact_p) * psize ))
+
+fmt() {
+    val="$1"
+    case "$mode" in
+        b) printf "%10d" "$val" ;;
+        k) printf "%10d" $(( val / 1024 )) ;;
+        m) printf "%10d" $(( val / 1048576 )) ;;
+        g) printf "%10d" $(( val / 1073741824 )) ;;
+        h)
+            if [ "$val" -ge 1073741824 ]; then
+                printf "%8d.%dGi" $(( val / 1073741824 )) $(( (val % 1073741824) * 10 / 1073741824 ))
+            elif [ "$val" -ge 1048576 ]; then
+                printf "%8d.%dMi" $(( val / 1048576 )) $(( (val % 1048576) * 10 / 1048576 ))
+            elif [ "$val" -ge 1024 ]; then
+                printf "%9dKi" $(( val / 1024 ))
+            else
+                printf "%9dB" "$val"
+            fi
+            ;;
+    esac
+}
+
+printf "%-7s %10s %10s %10s %10s %10s\n" "" "total" "used" "free" "buff/cache" "available"
+printf "%-7s %s %s %s %s %s\n" "Mem:" "$(fmt "$total")" "$(fmt "$used_b")" "$(fmt "$free_b")" "$(fmt "$cache_b")" "$(fmt "$avail_b")"

@@ -24,8 +24,10 @@ CROSS_DIR="$ROOT/Сборка/кросс"
 
 FREEBSD_RELEASE="${FREEBSD_RELEASE:-15.2-RELEASE}"
 FREEBSD_MAJOR="${FREEBSD_RELEASE%%.*}"
+FREEBSD_MINOR="${FREEBSD_RELEASE#*.}"; FREEBSD_MINOR="${FREEBSD_MINOR%%-*}"
 BASE_URL="${FREEBSD_BASE_URL:-https://download.freebsd.org/releases/amd64/$FREEBSD_RELEASE/base.txz}"
 PKG_REPO="${FREEBSD_PKG_REPO:-https://pkg.freebsd.org/FreeBSD:${FREEBSD_MAJOR}:amd64/latest}"
+KMODS_REPO="${FREEBSD_KMODS_REPO:-https://pkg.freebsd.org/FreeBSD:${FREEBSD_MAJOR}:amd64/kmods_latest_${FREEBSD_MINOR}}"
 
 # Набор FreeBSD-пакетов для сборки и работы weston (и всех его клиентов/рендеров).
 # Транзитивные зависимости вычисляются автоматически по packagesite.yaml.
@@ -187,6 +189,42 @@ elif [[ "${FREEBSD_SKIP_PKGS:-0}" == "1" ]]; then
     info "Пропуск загрузки .pkg-пакетов (FREEBSD_SKIP_PKGS=1)"
 else
     info "FreeBSD .pkg-пакеты уже установлены в $SYSROOT"
+fi
+
+# ── 2b. DRM-модули ядра FreeBSD (drm-612-kmod: i915kms/amdgpu/radeonkms/drm) ─
+# Берутся из kmods_latest_<minor> — собраны строго под ABI нашего релиза FreeBSD.
+if [[ "${FREEBSD_SKIP_PKGS:-0}" != "1" && ! -f "$SYSROOT/.kmods-ok" ]]; then
+    KMODS_SITE="$SYSROOT/.cache/kmods-packagesite.yaml"
+    if [[ ! -f "$KMODS_SITE" ]]; then
+        info "Скачиваю индекс kmods FreeBSD ($KMODS_REPO/packagesite.pkg)…"
+        curl -fL --retry 3 -o "$SYSROOT/.cache/kmods-packagesite.pkg.part" "$KMODS_REPO/packagesite.pkg"
+        mv "$SYSROOT/.cache/kmods-packagesite.pkg.part" "$SYSROOT/.cache/kmods-packagesite.pkg"
+        tar --zstd -xOf "$SYSROOT/.cache/kmods-packagesite.pkg" packagesite.yaml > "$KMODS_SITE.part"
+        mv "$KMODS_SITE.part" "$KMODS_SITE"
+    fi
+    DRM_REPOPATH="$(python3 - "$KMODS_SITE" <<'PY'
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8", errors="replace") as f:
+    for line in f:
+        obj = json.loads(line)
+        if obj.get("name") == "drm-612-kmod":
+            print(obj.get("repopath") or "")
+            break
+PY
+)"
+    if [[ -n "$DRM_REPOPATH" ]]; then
+        DRM_PKG="$SYSROOT/.cache/pkgs/$(basename "$DRM_REPOPATH")"
+        if [[ ! -f "$DRM_PKG" ]]; then
+            info "Скачиваю drm-612-kmod (i915kms/amdgpu/radeonkms/drm)…"
+            curl -fsSL --retry 3 -o "$DRM_PKG.part" "$KMODS_REPO/$DRM_REPOPATH"
+            mv "$DRM_PKG.part" "$DRM_PKG"
+        fi
+        tar --zstd -xf "$DRM_PKG" -C "$SYSROOT" \
+            --no-same-owner --no-same-permissions \
+            --exclude='+*' --exclude='./+*' 2>/dev/null || true
+        touch "$SYSROOT/.kmods-ok"
+        ok "drm-612-kmod установлен в $SYSROOT/boot/modules"
+    fi
 fi
 
 # ── 3. Переписываем абсолютные симлинки в sysroot на относительные ───────────

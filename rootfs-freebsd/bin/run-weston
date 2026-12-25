@@ -1,14 +1,35 @@
 #!/bin/sh
-# Запуск weston на минимальной FreeBSD-системе: единственный пользователь root,
-# без dbus/logind. Во FreeBSD /dev/pts встроен в devfs — монтировать devpts не нужно.
+# Запуск weston на минимальной FreeBSD-системе.
+# Во FreeBSD библиотека libseat собрана без builtin-бэкенда — нужен демон seatd.
+# Также поднимаем devd (если ещё не запущен) для libudev-devd (ввод/клавиатура/мышь).
 
 set -eu
 
 export XDG_RUNTIME_DIR=/run/user/0
-mkdir -p "$XDG_RUNTIME_DIR"
+mkdir -p "$XDG_RUNTIME_DIR" /var/run
 chmod 0700 "$XDG_RUNTIME_DIR"
 
-# Встроенный бэкенд libseat (FreeBSD VT, без демона seatd; требует root).
-export LIBSEAT_BACKEND=builtin
+# devd нужен libudev-devd для обнаружения устройств ввода/DRM.
+if [ -x /sbin/devd ] && [ ! -S /var/run/devd.pipe ]; then
+    /sbin/devd 2>/dev/null || true
+fi
 
+# Запускаем демон seatd (бэкенд libseat на FreeBSD).
+if [ ! -S /var/run/seatd.sock ]; then
+    rm -f /var/run/seatd.sock
+    /usr/local/bin/seatd -u root -g wheel >/var/run/seatd.log 2>&1 &
+    i=0
+    while [ ! -S /var/run/seatd.sock ] && [ "$i" -lt 40 ]; do
+        sleep 0.05 2>/dev/null || sleep 1
+        i=$((i + 1))
+    done
+fi
+
+if [ ! -e /dev/dri/card0 ]; then
+    echo "Внимание: /dev/dri/card0 не найден." >&2
+    echo "  На реальном ПК загрузите драйвер GPU: kldload i915kms  или  kldload amdgpu" >&2
+    echo "  (В VirtualBox у FreeBSD нет DRM-драйвера vmwgfx — нужен реальный GPU.)" >&2
+fi
+
+export LIBSEAT_BACKEND=seatd
 exec /usr/local/bin/weston --renderer=pixman "$@"

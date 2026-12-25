@@ -70,13 +70,23 @@ if [[ -d "$SYSROOT" ]]; then
             cp -f "$SYSROOT/usr/share/misc/termcap" "$ROOTFS_DIR/usr/share/misc/termcap"
     fi
 
+    # База пользователей/групп FreeBSD (libc читает /etc/pwd.db, без неё getpwuid/seatd -u root не работают)
+    # и конфиг devd для libudev-devd/weston.
+    for etc_f in passwd master.passwd pwd.db spwd.db group nsswitch.conf devd.conf; do
+        if [[ -f "$SYSROOT/etc/$etc_f" ]]; then
+            cp -f "$SYSROOT/etc/$etc_f" "$ROOTFS_DIR/etc/$etc_f"
+        fi
+    done
+    chmod 0600 "$ROOTFS_DIR/etc/master.passwd" "$ROOTFS_DIR/etc/spwd.db" 2>/dev/null || true
+    mkdir -p "$ROOTFS_DIR/etc/devd"
+
     # Динамический загрузчик FreeBSD.
     if [[ -f "$SYSROOT/libexec/ld-elf.so.1" ]]; then
         cp -L "$SYSROOT/libexec/ld-elf.so.1" "$ROOTFS_DIR/libexec/ld-elf.so.1"
         chmod 0755 "$ROOTFS_DIR/libexec/ld-elf.so.1"
     fi
 
-    # Ядерные утилиты FreeBSD + их .so-зависимости через добавить_программу.sh.
+    # Ядерные и базовые утилиты FreeBSD + их .so-зависимости через добавить_программу.sh.
     FREEBSD_SYS_BINS=(
         /sbin/mount
         /sbin/mount_ufs
@@ -93,8 +103,25 @@ if [[ -d "$SYSROOT" ]]; then
         /sbin/devd
         /sbin/reboot
         /sbin/halt
+        /sbin/ping
+        /sbin/gpart
         /bin/ps
         /bin/df
+        /usr/bin/top
+        /usr/bin/vmstat
+        /usr/bin/uptime
+        /usr/bin/id
+        /usr/bin/stat
+        /usr/bin/clear
+        /usr/bin/sockstat
+        /usr/bin/w
+        /usr/bin/who
+        /usr/bin/less
+        /usr/bin/vi
+        /usr/sbin/pciconf
+        /usr/sbin/usbconfig
+        /usr/sbin/swapinfo
+        /usr/local/bin/seatd
     )
     for rel in "${FREEBSD_SYS_BINS[@]}"; do
         src="$SYSROOT$rel"
@@ -102,6 +129,13 @@ if [[ -d "$SYSROOT" ]]; then
         TARGET_KERNEL=freebsd FREEBSD_SYSROOT="$SYSROOT" \
             INSTALL_AS="$rel" "$ROOT/добавить_программу.sh" "$src" >/dev/null
     done
+
+    # DRM-модули ядра FreeBSD (i915kms, amdgpu, radeonkms, drm, ttm, dmabuf)
+    # для реальных GPU, если скачаны в sysroot-freebsd/boot/modules/.
+    if [[ -d "$SYSROOT/boot/modules" ]] && compgen -G "$SYSROOT/boot/modules/*.ko" >/dev/null; then
+        mkdir -p "$ROOTFS_DIR/boot/modules"
+        cp -f "$SYSROOT/boot/modules"/*.ko "$ROOTFS_DIR/boot/modules/"
+    fi
 
     # Конфиги/данные для weston (xkb-раскладки, шрифты), если есть в sysroot.
     if [[ -d "$SYSROOT/usr/local/share/X11/xkb" && ! -d "$ROOTFS_DIR/usr/local/share/X11/xkb" ]]; then

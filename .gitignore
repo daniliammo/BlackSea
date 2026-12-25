@@ -111,6 +111,8 @@ dkms.conf
 /rootfs-freebsd/bin/*
 /rootfs-freebsd/lib/*
 /rootfs-freebsd/libexec/*
+/rootfs-freebsd/usr/bin/
+/rootfs-freebsd/usr/sbin/
 /rootfs-freebsd/usr/lib/*
 /rootfs-freebsd/usr/share/
 /rootfs-freebsd/usr/local/bin/*
@@ -120,11 +122,21 @@ dkms.conf
 /rootfs-freebsd/usr/local/share/
 /rootfs-freebsd/usr/local/etc/
 /rootfs-freebsd/boot/kernel/
+/rootfs-freebsd/boot/modules/
 /rootfs-freebsd/boot/lua/
 /rootfs-freebsd/boot/defaults/
 /rootfs-freebsd/boot/device.hints
+/rootfs-freebsd/etc/passwd
+/rootfs-freebsd/etc/master.passwd
+/rootfs-freebsd/etc/pwd.db
+/rootfs-freebsd/etc/spwd.db
+/rootfs-freebsd/etc/group
+/rootfs-freebsd/etc/nsswitch.conf
+/rootfs-freebsd/etc/devd.conf
+/rootfs-freebsd/etc/devd/
 /rootfs-freebsd/var/
 !/rootfs-freebsd/bin/run-weston
+!/rootfs-freebsd/bin/free
 
 # .gitkeep сохраняют САМИ каталоги (git не хранит пустые папки). Иначе на свежем
 # клоне/в CI каталогов lib64, sbin, usr/local/{bin,lib,libexec} не будет, и сборка
