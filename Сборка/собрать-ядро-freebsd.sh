@@ -30,6 +30,19 @@ err()  { printf '\033[1;31m✗\033[0m %s\n' "$*" >&2; }
 }
 [[ -f "$CONF_SRC" ]] || { err "нет конфига ядра: $CONF_SRC"; exit 1; }
 
+# Синхронизируем ветку исходников ядра с актуальным релизом из sysroot/.release
+# (чтобы ядро и kmods всегда были одной, самой свежей релизной версии FreeBSD).
+if [[ -f "$SYSROOT/.release" && -f "$SRC/sys/conf/newvers.sh" ]]; then
+    TARGET_REL="$(cat "$SYSROOT/.release")"
+    TARGET_XY="${TARGET_REL%%-*}"
+    CUR_XY="$(sed -n 's/^REVISION="\([^"]*\)"/\1/p' "$SRC/sys/conf/newvers.sh" | head -n1)"
+    if [[ -n "$TARGET_XY" && "$CUR_XY" != "$TARGET_XY" ]]; then
+        info "Обновляю исходники ЯдроFreeBSD: $CUR_XY → releng/$TARGET_XY (shallow)…"
+        git -C "$SRC" fetch --depth 1 origin "releng/$TARGET_XY" && \
+            git -C "$SRC" checkout --detach FETCH_HEAD
+    fi
+fi
+
 for tool in python3 clang clang++ clang-cpp ld.lld; do
     command -v "$tool" >/dev/null || {
         err "не найден '$tool' (для кросс-сборки ядра FreeBSD нужны clang + lld + python3)"

@@ -22,12 +22,54 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SYSROOT="${FREEBSD_SYSROOT:-$ROOT/Сборка/sysroot-freebsd}"
 CROSS_DIR="$ROOT/Сборка/кросс"
 
-FREEBSD_RELEASE="${FREEBSD_RELEASE:-15.2-RELEASE}"
+# Определяем целевой релиз FreeBSD: если FREEBSD_RELEASE не задан явно,
+# автоматически берём самый свежий X.Y-RELEASE с download.freebsd.org
+# (при отсутствии сети — откат к сохранённому .release или newvers.sh ядра).
+detect_latest_release() {
+    local latest=""
+    latest="$(curl -fsSL --connect-timeout 3 --max-time 8 \
+        https://download.freebsd.org/releases/amd64/ 2>/dev/null \
+        | grep -oE '[0-9]+\.[0-9]+-RELEASE' | sort -uV | tail -n1 || true)"
+    if [[ -n "$latest" ]]; then
+        printf '%s' "$latest"
+        return 0
+    fi
+    if [[ -f "$SYSROOT/.release" ]]; then
+        cat "$SYSROOT/.release"
+        return 0
+    fi
+    local newvers="$ROOT/Программы/ЯдроFreeBSD/sys/conf/newvers.sh"
+    if [[ -f "$newvers" ]]; then
+        local rev
+        rev="$(sed -n 's/^REVISION="\([^"]*\)"/\1/p' "$newvers" | head -n1)"
+        [[ -n "$rev" ]] && { printf '%s-RELEASE' "$rev"; return 0; }
+    fi
+    printf '15.2-RELEASE'
+}
+
+if [[ -z "${FREEBSD_RELEASE:-}" ]]; then
+    FREEBSD_RELEASE="$(detect_latest_release)"
+fi
 FREEBSD_MAJOR="${FREEBSD_RELEASE%%.*}"
 FREEBSD_MINOR="${FREEBSD_RELEASE#*.}"; FREEBSD_MINOR="${FREEBSD_MINOR%%-*}"
 BASE_URL="${FREEBSD_BASE_URL:-https://download.freebsd.org/releases/amd64/$FREEBSD_RELEASE/base.txz}"
 PKG_REPO="${FREEBSD_PKG_REPO:-https://pkg.freebsd.org/FreeBSD:${FREEBSD_MAJOR}:amd64/latest}"
 KMODS_REPO="${FREEBSD_KMODS_REPO:-https://pkg.freebsd.org/FreeBSD:${FREEBSD_MAJOR}:amd64/kmods_latest_${FREEBSD_MINOR}}"
+
+# Если вышел более новый релиз FreeBSD и .release устарел — сбрасываем маркеры,
+# чтобы sysroot и kmods автоматически обновились под новый релиз.
+mkdir -p "$SYSROOT"
+if [[ -f "$SYSROOT/.release" ]]; then
+    OLD_RELEASE="$(cat "$SYSROOT/.release")"
+    if [[ "$OLD_RELEASE" != "$FREEBSD_RELEASE" ]]; then
+        printf '\033[1;34m»\033[0m Обнаружен новый релиз FreeBSD: %s → %s, обновляю sysroot…\n' \
+            "$OLD_RELEASE" "$FREEBSD_RELEASE"
+        rm -f "$SYSROOT"/.base-ok "$SYSROOT"/.pkgs-ok "$SYSROOT"/.kmods-v2-ok \
+              "$SYSROOT"/.libseat-builtin-ok "$SYSROOT/.cache/packagesite.yaml" \
+              "$SYSROOT/.cache/kmods-packagesite.yaml"
+    fi
+fi
+printf '%s\n' "$FREEBSD_RELEASE" > "$SYSROOT/.release"
 
 # Набор FreeBSD-пакетов для сборки и работы weston (и всех его клиентов/рендеров).
 # Транзитивные зависимости вычисляются автоматически по packagesite.yaml.
@@ -203,14 +245,29 @@ if [[ "${FREEBSD_SKIP_PKGS:-0}" != "1" && ! -f "$SYSROOT/.kmods-v2-ok" ]]; then
         mv "$KMODS_SITE.part" "$KMODS_SITE"
     fi
     KMOD_PKGS="$(python3 - "$KMODS_SITE" <<'PY'
-import json, sys
-want = {"drm-612-kmod", "gpu-firmware-intel-kmod-tigerlake"}
+import json, re, sys
+
+best_drm = None  # ((major, minor), name, repopath)
+extras = []
 with open(sys.argv[1], "r", encoding="utf-8", errors="replace") as f:
     for line in f:
         obj = json.loads(line)
-        name = obj.get("name")
-        if name in want and obj.get("repopath"):
-            print(f"{name}\t{obj['repopath']}")
+        name = obj.get("name") or ""
+        repopath = obj.get("repopath") or ""
+        if not repopath:
+            continue
+        m = re.fullmatch(r"drm-(\d)(\d+)-kmod", name)
+        if m:
+            ver = (int(m.group(1)), int(m.group(2)))
+            if best_drm is None or ver > best_drm[0]:
+                best_drm = (ver, name, repopath)
+        elif name == "gpu-firmware-intel-kmod-tigerlake":
+            extras.append((name, repopath))
+
+if best_drm:
+    print(f"{best_drm[1]}\t{best_drm[2]}")
+for name, repopath in extras:
+    print(f"{name}\t{repopath}")
 PY
 )"
     while IFS=$'\t' read -r kname krepopath; do
