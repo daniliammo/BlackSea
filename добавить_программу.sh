@@ -90,8 +90,15 @@ fi
 
 mkdir -p "$BIN_DIR" "$LIB_DIR"
 
+# Найти уже установленную копию библиотеки в дистрибутиве (lib64 или lib).
+existing_lib() {
+    if [[ -e "$LIB_DIR/$1" ]]; then echo "$LIB_DIR/$1"; return 0; fi
+    if [[ -e "$ROOTFS_DIR/lib/$1" ]]; then echo "$ROOTFS_DIR/lib/$1"; return 0; fi
+    return 1
+}
+
 # Библиотека уже есть в дистрибутиве (lib64 или lib) — не дублируем.
-have_lib() { [[ -e "$LIB_DIR/$1" || -e "$ROOTFS_DIR/lib/$1" ]]; }
+have_lib() { existing_lib "$1" >/dev/null; }
 
 # Ужать strip'ом при STRIP=1 (по умолчанию включено — без отладочных символов).
 maybe_strip() {
@@ -137,9 +144,22 @@ run_ldd() {
 }
 
 # Скопировать зависимость по SONAME в LIB_DIR (реальный файл, cp -L).
+# Если установленная библиотека устарела относительно исходника (напр. пересобран
+# libkonda_std.so) — обновляем её на месте.
 copy_lib() {
-    local name="$1" path="$2"
-    have_lib "$name" && { skip "уже есть: $name"; return 0; }
+    local name="$1" path="$2" dest=""
+    if dest="$(existing_lib "$name")"; then
+        if [[ ! "$path" -nt "$dest" ]]; then
+            skip "уже есть: $name"
+            return 0
+        fi
+        rm -f "$dest"
+        cp -L "$path" "$dest"
+        chmod 0755 "$dest"
+        maybe_strip "$dest"
+        ok "библиотека обновлена → ${dest#"$ROOTFS_DIR"/}"
+        return 0
+    fi
     cp -L "$path" "$LIB_DIR/$name"
     chmod 0755 "$LIB_DIR/$name"
     maybe_strip "$LIB_DIR/$name"
@@ -187,13 +207,16 @@ resolve_deps_cross() {
     while IFS= read -r name; do
         [[ -n "$name" ]] || continue
         [[ "$name" == ld-elf*.so* || "$name" == ld-linux* ]] && continue
-        if have_lib "$name"; then
-            skip "уже есть: $name"
-            continue
-        fi
         if path="$(find_cross_lib "$name")"; then
+            local dest=""
+            if dest="$(existing_lib "$name")" && [[ ! "$path" -nt "$dest" ]]; then
+                skip "уже есть: $name"
+                continue
+            fi
             copy_lib "$name" "$path"
             resolve_deps_cross "$path"
+        elif have_lib "$name"; then
+            skip "уже есть: $name"
         else
             err "не найдена FreeBSD-зависимость: $name (ищется в $SYSROOT)"
         fi
