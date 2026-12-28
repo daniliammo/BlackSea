@@ -188,10 +188,13 @@ if [[ -d "$SYSROOT" ]]; then
             chmod 0755 "$ROOTFS_DIR$rel"
         fi
     done
-    # Совместимые алиасы команд с Linux BusyBox:
+    # Совместимые алиасы команд с Linux BusyBox + fsck_ufs → fsck_ffs (для fstab ufs):
     ln -sf busybox "$ROOTFS_DIR/bin/netcat"
     ln -sf /sbin/newfs_msdos "$ROOTFS_DIR/bin/mkfs.vfat"
     ln -sf /sbin/newfs_msdos "$ROOTFS_DIR/bin/mkdosfs"
+    if [[ -x "$ROOTFS_DIR/sbin/fsck_ffs" ]]; then
+        ln -sf fsck_ffs "$ROOTFS_DIR/sbin/fsck_ufs"
+    fi
 
     # Модули ядра FreeBSD (DRM: i915kms, amdgpu, radeonkms, drm, ttm, dmabuf +
     # прошивки GPU) кладём в единый каталог /lib64/modules (kern.module_path).
