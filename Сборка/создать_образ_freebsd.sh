@@ -33,7 +33,7 @@ err()  { printf '\033[1;31m✗\033[0m %s\n' "$*" >&2; }
 # Если boot-freebsd/loader.efi отсутствует или это штатный загрузчик без veriexec
 # (нет строки 'Verified %s signed by %s'), собираем наш loader.efi с BearSSL + veriexec.
 if [[ "${SECUREBOOT:-1}" != "0" ]]; then
-    if [[ ! -f "$LOADER_FILE" ]] || ! strings "$LOADER_FILE" 2>/dev/null | grep -q 'Verified %s signed by %s'; then
+    if [[ ! -f "$LOADER_FILE" ]] || ! grep -qaF 'Verified %s signed by %s' "$LOADER_FILE" 2>/dev/null; then
         if [[ -x "$ROOT/Сборка/собрать-ядро-freebsd.sh" ]]; then
             info "Собираю loader.efi с проверкой подписи (BearSSL + LOADER_VERIEXEC)…"
             "$ROOT/Сборка/собрать-ядро-freebsd.sh" --loader-only
