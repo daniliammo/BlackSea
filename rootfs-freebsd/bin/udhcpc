@@ -1,0 +1,11 @@
+#!/bin/sh
+# Аналог BusyBox udhcpc поверх FreeBSD dhclient.
+iface=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -i) iface="$2"; shift 2 ;;
+        -*) shift ;;
+        *)  iface="$1"; shift ;;
+    esac
+done
+exec /sbin/dhclient ${iface:+"$iface"}

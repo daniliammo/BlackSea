@@ -1,0 +1,3 @@
+#!/bin/sh
+# Аналог Linux lsblk поверх FreeBSD gpart.
+exec /sbin/gpart show "$@"

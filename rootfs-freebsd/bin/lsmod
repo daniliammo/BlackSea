@@ -1,0 +1,3 @@
+#!/bin/sh
+# Аналог Linux lsmod поверх FreeBSD kldstat.
+exec /sbin/kldstat "$@"

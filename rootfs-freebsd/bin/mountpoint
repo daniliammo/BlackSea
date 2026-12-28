@@ -1,0 +1,24 @@
+#!/bin/sh
+# Аналог Linux mountpoint [-q] <dir> поверх FreeBSD /usr/bin/stat.
+quiet=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -q) quiet=1; shift ;;
+        --) shift; break ;;
+        -*) shift ;;
+        *)  break ;;
+    esac
+done
+[ $# -eq 1 ] || { [ "$quiet" = 1 ] || echo "usage: mountpoint [-q] dir" >&2; exit 2; }
+dir="$1"
+[ -d "$dir" ] || { [ "$quiet" = 1 ] || echo "$dir is not a directory" >&2; exit 1; }
+dev_dir="$(/usr/bin/stat -f '%d' -- "$dir" 2>/dev/null)" || exit 1
+dev_par="$(/usr/bin/stat -f '%d' -- "$dir/.." 2>/dev/null)" || exit 1
+ino_dir="$(/usr/bin/stat -f '%i' -- "$dir" 2>/dev/null)" || exit 1
+ino_par="$(/usr/bin/stat -f '%i' -- "$dir/.." 2>/dev/null)" || exit 1
+if [ "$dev_dir" != "$dev_par" ] || [ "$ino_dir" = "$ino_par" ]; then
+    [ "$quiet" = 1 ] || echo "$dir is a mountpoint"
+    exit 0
+fi
+[ "$quiet" = 1 ] || echo "$dir is not a mountpoint"
+exit 1

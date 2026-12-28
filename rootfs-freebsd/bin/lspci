@@ -1,0 +1,3 @@
+#!/bin/sh
+# Аналог Linux lspci поверх FreeBSD pciconf.
+exec /usr/sbin/pciconf -lv "$@"

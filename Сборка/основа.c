@@ -25,7 +25,7 @@
 // ПРАВИЛО сборки: собираем каталог, только если в нём есть Makefile. Не-собираемые
 // каталоги (KondaZed, СтандартнаяБиблиотекаКонда, KondaFromClang) пропускаются
 // автоматически. Отдельные пайплайны: weston (meson), zsh (autoconf/configure),
-// Ядро/sbase/ubase/Инициализация (спец-установка после make).
+// busybox (Сборка/собрать-busybox.sh), Ядро/Инициализация.
 // ---------------------------------------------------------------------------
 
 // Абсолютный путь к корню репозитория (родитель каталога Сборка).
@@ -421,100 +421,6 @@ static int собрать_модуль(const char *имя) {
         return 0;
     }
 
-    // sbase: переносимые POSIX-утилиты, собираются в один multicall-бинарник
-    // sbase-box. Для Linux собираем нативно; для FreeBSD кросс-компилируем в
-    // отдельном каталоге Сборка/obj-freebsd/sbase (чтобы не смешивать .o) и
-    // создаём симлинки без запуска FreeBSD-бинарника на Linux-хосте.
-    if (strcmp(имя, "sbase") == 0) {
-        if (целевое_freebsd) {
-            char команда[PATH_MAX * 2 + 512];
-            snprintf(команда, sizeof(команда),
-                     "rm -rf \"%s/Сборка/obj-freebsd/sbase\" && "
-                     "mkdir -p \"%s/Сборка/obj-freebsd\" && "
-                     "cp -a \"%s/Программы/sbase\" \"%s/Сборка/obj-freebsd/sbase\" && "
-                     "find \"%s/Сборка/obj-freebsd/sbase\" \\( -name '*.o' -o -name '*.a' \\) -delete && "
-                     "make -C \"%s/Сборка/obj-freebsd/sbase\" clean >/dev/null 2>&1 || true",
-                     КОРЕНЬ, КОРЕНЬ, КОРЕНЬ, КОРЕНЬ, КОРЕНЬ, КОРЕНЬ);
-            if (код_возврата(выполнить_систему(команда)) != 0) {
-                ошибка("sbase (freebsd): не удалось подготовить рабочий каталог");
-                return 1;
-            }
-            snprintf(команда, sizeof(команда),
-                     "make -C \"%s/Сборка/obj-freebsd/sbase\" -j$(nproc) "
-                     "CC=\"%s/Сборка/кросс/x86_64-unknown-freebsd-gcc\" "
-                     "AR=\"%s/Сборка/кросс/x86_64-unknown-freebsd-ar\" "
-                     "RANLIB=\"%s/Сборка/кросс/x86_64-unknown-freebsd-ranlib\" "
-                     "CFLAGS=\"-O2 -D__BSD_VISIBLE=1\" "
-                     "LDFLAGS=\"-s\" sbase-box",
-                     КОРЕНЬ, КОРЕНЬ, КОРЕНЬ, КОРЕНЬ);
-            int код = код_возврата(выполнить_систему(команда));
-            if (код != 0) {
-                ошибка("sbase (freebsd): make sbase-box завершился с кодом %d", код);
-                return код ? код : 1;
-            }
-            char путь_бокса[PATH_MAX];
-            snprintf(путь_бокса, sizeof(путь_бокса),
-                     "%s/Сборка/obj-freebsd/sbase/sbase-box", КОРЕНЬ);
-            if (установить_через_скрипт(путь_бокса, "/bin/sbase-box") != 0)
-                return 1;
-            // Запустить FreeBSD sbase-box -i на Linux нельзя → создаём симлинки
-            // по списку утилитных *.c, содержащих ^main (как scripts/mkbox).
-            snprintf(команда, sizeof(команда),
-                     "ln -sf sbase-box \"%s/rootfs-freebsd/bin/[\" && "
-                     "for f in $(cd \"%s/Программы/sbase\" && grep -l '^main' *.c); do "
-                     "  name=\"${f%%.c}\"; [ \"$name\" = xinstall ] && name=install; "
-                     "  ln -sf sbase-box \"%s/rootfs-freebsd/bin/$name\"; "
-                     "done",
-                     КОРЕНЬ, КОРЕНЬ, КОРЕНЬ);
-            код = код_возврата(выполнить_систему(команда));
-            if (код != 0) {
-                ошибка("sbase (freebsd): создание симлинков завершилось с кодом %d", код);
-                return код ? код : 1;
-            }
-            успех("rootfs-freebsd/bin (sbase-box + симлинки)");
-            return 0;
-        }
-
-        int код = запустить_make(имя, "LDFLAGS=-s sbase-box");
-        if (код != 0)
-            return код;
-        if (установить_через_скрипт("sbase-box", "/bin/sbase-box") != 0)
-            return 1;
-        char команда[PATH_MAX + 64];
-        snprintf(команда, sizeof(команда),
-                 "./sbase-box -i \"%s/rootfs/bin\"", КОРЕНЬ);
-        код = код_возврата(выполнить_систему(команда));
-        if (код != 0) {
-            ошибка("sbase: sbase-box -i завершился с кодом %d", код);
-            return код ? код : 1;
-        }
-        успех("rootfs/bin (sbase-box + симлинки)");
-        return 0;
-    }
-
-    // ubase: Linux-специфичные утилиты (mount, umount, mountpoint, ps, dmesg,
-    // insmod, halt…), собираются в multicall-бинарник ubase-box. Через
-    // добавить_программу.sh подхватывается libcrypt.so.1 в lib64; список
-    // апплетов сам бинарник печатает при запуске без аргументов.
-    if (strcmp(имя, "ubase") == 0) {
-        int код = запустить_make(имя, "ubase-box");
-        if (код != 0)
-            return код;
-        if (установить_через_скрипт("ubase-box", "/bin/ubase-box") != 0)
-            return 1;
-        char команда[PATH_MAX + 128];
-        snprintf(команда, sizeof(команда),
-                 "for cmd in $(./ubase-box); do ln -sf ubase-box \"%s/rootfs/bin/$cmd\"; done",
-                 КОРЕНЬ);
-        код = код_возврата(выполнить_систему(команда));
-        if (код != 0) {
-            ошибка("ubase: создание симлинков завершилось с кодом %d", код);
-            return код ? код : 1;
-        }
-        успех("rootfs/bin (ubase-box + симлинки)");
-        return 0;
-    }
-
     if (strcmp(имя, "Инициализация") == 0) {
         if (целевое_freebsd) {
             int код_ф = запустить_make(имя, "TARGET_ARCH=x86_64-unknown-freebsd");
@@ -649,6 +555,26 @@ static int построить_программы(void) {
         if (запись->d_type != DT_DIR)
             continue;
 
+        // busybox — на Linux собирается нативно по Сборка/busybox.config,
+        // на FreeBSD кросс-компилируется с автоматическим применением патчей
+        // официального порта sysutils/busybox (Сборка/собрать-busybox.sh).
+        if (strcmp(имя, "busybox") == 0) {
+            инфо("Собираю: busybox (%s)", целевое_freebsd ? "freebsd" : "linux");
+            int r = запустить_скрипт("собрать-busybox.sh");
+            if (прервано)
+                break;
+            if (r != 0) {
+                ошибка("busybox не собран (код %d) — продолжаю", r);
+                char причина[64];
+                snprintf(причина, sizeof(причина), "собрать-busybox.sh, код %d", r);
+                отметить_ошибку("busybox", причина);
+                continue;
+            }
+            успех("готово: busybox");
+            собрано_счёт++;
+            continue;
+        }
+
         // weston — на meson, а не make. Собираем отдельным скриптом, который
         // конфигурирует/собирает через meson/ninja и раскладывает в rootfs.
         if (strcmp(имя, "weston") == 0) {
@@ -693,7 +619,7 @@ static int построить_программы(void) {
 
         // Разделение по целевому ядру (--kernel=linux vs --kernel=freebsd):
         if (целевое_freebsd) {
-            if (strcmp(имя, "Ядро") == 0 || strcmp(имя, "ubase") == 0) {
+            if (strcmp(имя, "Ядро") == 0) {
                 пропуск("%s (только для --kernel=linux)", имя);
                 пропущено_счёт++;
                 continue;

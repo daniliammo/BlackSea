@@ -1,0 +1,25 @@
+#!/bin/sh
+# Аналог Linux pidof поверх нативного FreeBSD /bin/pgrep.
+single=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -s) single=1; shift ;;
+        --) shift; break ;;
+        -*) shift ;;
+        *)  break ;;
+    esac
+done
+[ $# -gt 0 ] || exit 1
+out=""
+for name in "$@"; do
+    pids="$(/bin/pgrep -x -- "$name" 2>/dev/null || true)"
+    for p in $pids; do
+        if [ "$single" = 1 ]; then
+            printf '%s\n' "$p"
+            exit 0
+        fi
+        out="${out:+$out }$p"
+    done
+done
+[ -n "$out" ] || exit 1
+printf '%s\n' "$out"

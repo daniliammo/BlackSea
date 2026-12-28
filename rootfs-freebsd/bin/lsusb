@@ -1,0 +1,3 @@
+#!/bin/sh
+# Аналог Linux lsusb поверх FreeBSD usbconfig.
+exec /usr/sbin/usbconfig list "$@"

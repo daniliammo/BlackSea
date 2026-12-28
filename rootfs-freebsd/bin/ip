@@ -1,0 +1,22 @@
+#!/bin/sh
+# Базовая обёртка ip (a/addr, l/link, r/route, n/neigh) поверх ifconfig/netstat/arp FreeBSD.
+cmd="${1:-a}"
+[ $# -gt 0 ] && shift
+case "$cmd" in
+    a|addr|address|l|link)
+        case "${1:-show}" in
+            show|sh|list|ls|"") [ $# -gt 0 ] && shift; exec /sbin/ifconfig "$@" ;;
+            *) exec /sbin/ifconfig "$@" ;;
+        esac
+        ;;
+    r|route)
+        exec /usr/bin/netstat -rn
+        ;;
+    n|neigh|neighbor)
+        exec /usr/sbin/arp -an
+        ;;
+    *)
+        echo "ip (FreeBSD wrapper): поддерживаются a/addr, l/link, r/route, n/neigh (или используйте ifconfig/route)" >&2
+        exit 1
+        ;;
+esac

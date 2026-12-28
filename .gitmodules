@@ -15,14 +15,6 @@
 	path = Программы/weston
 	url = https://gitlab.freedesktop.org/wayland/weston.git
 	shallow = true
-[submodule "Программы/sbase"]
-	path = Программы/sbase
-	url = https://git.suckless.org/sbase
-	shallow = true
-[submodule "Программы/ubase"]
-	path = Программы/ubase
-	url = https://git.suckless.org/ubase
-	shallow = true
 [submodule "Программы/zsh"]
 	path = Программы/zsh
 	url = https://github.com/zsh-users/zsh.git
@@ -30,4 +22,8 @@
 [submodule "Программы/ЯдроFreeBSD"]
 	path = Программы/ЯдроFreeBSD
 	url = https://github.com/freebsd/freebsd-src.git
+	shallow = true
+[submodule "Программы/busybox"]
+	path = Программы/busybox
+	url = https://git.busybox.net/busybox
 	shallow = true

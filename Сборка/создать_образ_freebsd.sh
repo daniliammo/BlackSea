@@ -86,7 +86,9 @@ if [[ -d "$SYSROOT" ]]; then
         chmod 0755 "$ROOTFS_DIR/libexec/ld-elf.so.1"
     fi
 
-    # Ядерные и базовые утилиты FreeBSD + их .so-зависимости через добавить_программу.sh.
+    # Ядерные и системные утилиты FreeBSD + их .so-зависимости через добавить_программу.sh.
+    # Для всех утилит, завязанных на ядро FreeBSD (sysctl/libkvm/nmount/сеть/диски/права),
+    # кладём нативные бинарники из base.txz и снимаем конфликтующие симлинки busybox в /bin.
     FREEBSD_SYS_BINS=(
         /sbin/mount
         /sbin/mount_ufs
@@ -101,33 +103,85 @@ if [[ -d "$SYSROOT" ]]; then
         /sbin/sysctl
         /sbin/dmesg
         /sbin/devd
+        /sbin/dhclient
+        /sbin/dhclient-script
         /sbin/reboot
         /sbin/halt
+        /sbin/poweroff
         /sbin/ping
+        /sbin/ping6
         /sbin/gpart
+        /sbin/fdisk
+        /sbin/swapon
+        /sbin/swapoff
+        /sbin/newfs
+        /sbin/newfs_msdos
+        /sbin/fsck
+        /sbin/fsck_ffs
         /bin/ps
         /bin/df
+        /bin/pgrep
+        /bin/pkill
+        /bin/nproc
+        /usr/bin/killall
         /usr/bin/top
         /usr/bin/vmstat
         /usr/bin/uptime
         /usr/bin/id
         /usr/bin/stat
         /usr/bin/clear
+        /usr/bin/netstat
         /usr/bin/sockstat
+        /usr/bin/fuser
+        /usr/bin/ipcs
+        /usr/bin/ipcrm
+        /usr/bin/time
+        /usr/bin/mt
+        /usr/bin/beep
+        /usr/bin/ldd
+        /usr/bin/login
+        /usr/bin/passwd
+        /usr/bin/su
+        /usr/bin/last
+        /usr/bin/mesg
+        /usr/bin/wall
         /usr/bin/w
         /usr/bin/who
+        /usr/bin/users
         /usr/bin/less
         /usr/bin/vi
+        /usr/sbin/arp
+        /usr/sbin/iostat
+        /usr/sbin/pw
+        /usr/sbin/adduser
+        /usr/sbin/fdformat
         /usr/sbin/pciconf
         /usr/sbin/usbconfig
         /usr/sbin/swapinfo
+        /usr/sbin/watchdog
     )
     for rel in "${FREEBSD_SYS_BINS[@]}"; do
         src="$SYSROOT$rel"
         [[ -f "$src" ]] || continue
-        TARGET_KERNEL=freebsd FREEBSD_SYSROOT="$SYSROOT" \
-            INSTALL_AS="$rel" "$ROOT/добавить_программу.sh" "$src" >/dev/null
+        bname="$(basename "$rel")"
+        # Если нативная утилита ставится не в /bin, убираем одноимённый симлинк busybox
+        # из /bin, чтобы PATH не перехватил Linux-/proc-версию из busybox.
+        if [[ "$rel" != "/bin/$bname" && -L "$ROOTFS_DIR/bin/$bname" ]]; then
+            rm -f "$ROOTFS_DIR/bin/$bname"
+        fi
+        if file -bL "$src" | grep -q 'ELF'; then
+            TARGET_KERNEL=freebsd FREEBSD_SYSROOT="$SYSROOT" \
+                INSTALL_AS="$rel" "$ROOT/добавить_программу.sh" "$src" >/dev/null
+        else
+            mkdir -p "$ROOTFS_DIR$(dirname "$rel")"
+            cp -fL "$src" "$ROOTFS_DIR$rel"
+            chmod 0755 "$ROOTFS_DIR$rel"
+        fi
     done
+    # Совместимые алиасы команд с Linux BusyBox:
+    ln -sf busybox "$ROOTFS_DIR/bin/netcat"
+    ln -sf /sbin/newfs_msdos "$ROOTFS_DIR/bin/mkfs.vfat"
+    ln -sf /sbin/newfs_msdos "$ROOTFS_DIR/bin/mkdosfs"
 
     # DRM-модули ядра FreeBSD (i915kms, amdgpu, radeonkms, drm, ttm, dmabuf)
     # для реальных GPU, если скачаны в sysroot-freebsd/boot/modules/.
@@ -184,7 +238,7 @@ if [[ -L "$INIT_BIN" || ! -f "$INIT_BIN" ]] || ! file -b "$INIT_BIN" | grep -q '
     err "rootfs-freebsd/sbin/init отсутствует или не FreeBSD ELF — систему нечем инициализировать."
     exit 1
 fi
-for f in libexec/ld-elf.so.1 lib/libc.so.7 bin/sh bin/zsh bin/sbase-box sbin/mount boot/kernel/kernel boot/lua/loader.lua usr/local/share/xkeyboard-config-2/rules/evdev; do
+for f in libexec/ld-elf.so.1 lib/libc.so.7 bin/sh bin/zsh bin/busybox sbin/mount boot/kernel/kernel boot/lua/loader.lua usr/local/share/xkeyboard-config-2/rules/evdev; do
     [[ -e "$ROOTFS_DIR/$f" ]] || {
         err "в rootfs-freebsd нет '$f' — система не сможет загрузиться."
         exit 1
@@ -198,6 +252,10 @@ find_tool() {
         command -v "$name"
         return 0
     fi
+    if [[ -x "$SYSROOT/.host-tools/$name" ]]; then
+        printf '%s' "$SYSROOT/.host-tools/$name"
+        return 0
+    fi
     local found
     found="$(find "$OBJ_DIR" -name "$name" -type f -executable 2>/dev/null | head -n1)"
     if [[ -n "$found" ]]; then
@@ -208,6 +266,15 @@ find_tool() {
 }
 
 MAKEFS="$(find_tool makefs || true)"
+MKIMG="$(find_tool mkimg || true)"
+if [[ -z "$MAKEFS" || -z "$MKIMG" ]]; then
+    if [[ -x "$ROOT/Сборка/собрать-ядро-freebsd.sh" ]]; then
+        info "makefs/mkimg не найдены (после очистки obj-freebsd) — бутстраплю инструменты образа…"
+        "$ROOT/Сборка/собрать-ядро-freebsd.sh" --tools-only
+        MAKEFS="$(find_tool makefs || true)"
+        MKIMG="$(find_tool mkimg || true)"
+    fi
+fi
 if [[ -z "$MAKEFS" ]]; then
     err "не найден makefs (нужен для создания UFS2-раздела FreeBSD на Linux)."
     err "Установи: sudo apt-get install -y makefs  (или собери ядро FreeBSD, которое бутстрапит makefs)."

@@ -19,6 +19,8 @@ SYSROOT="${FREEBSD_SYSROOT:-$ROOT/Сборка/sysroot-freebsd}"
 OUT_DIR="$ROOT/boot-freebsd"
 CONF_SRC="$ROOT/Сборка/ядро-freebsd.conf"
 CONF_NAME="BLACKSEA"
+TOOLS_ONLY=0
+[[ "${1:-}" == "--tools-only" ]] && TOOLS_ONLY=1
 
 info() { printf '\033[1;34m»\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
@@ -136,6 +138,19 @@ LEGACY_BIN="$(find "$OBJ_DIR" -path '*/amd64.amd64/tmp/legacy/bin' -type d 2>/de
 if [[ -n "$LEGACY_BIN" ]]; then
     ln -sfn "$LEGACY_BIN" "$ROOT/.freebsd-tools"
     export PATH="$ROOT/.freebsd-tools:$PATH"
+fi
+
+# Сохраняем makefs и mkimg в sysroot/.host-tools/, чтобы сборка образа с --no-kernel
+# работала даже после очистки Сборка/obj-freebsd.
+mkdir -p "$SYSROOT/.host-tools"
+for t in makefs mkimg; do
+    tb="$(find "$OBJ_DIR" -name "$t" -type f -executable 2>/dev/null | head -n1)"
+    [[ -n "$tb" ]] && cp -f "$tb" "$SYSROOT/.host-tools/$t"
+done
+
+if [[ "$TOOLS_ONLY" == "1" ]]; then
+    ok "Инструменты образа (makefs, mkimg) собраны в $SYSROOT/.host-tools"
+    exit 0
 fi
 
 info "FreeBSD: buildkernel (KERNCONF=$CONF_NAME, MODULES_OVERRIDE=linuxkpi_video, без initramfs)…"

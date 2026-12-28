@@ -103,9 +103,9 @@ if [[ ! -e "$ROOTFS_DIR/$LOADER_REL" ]]; then
     # Не нашли хостовый загрузчик — не молчим, проверка ниже даст понятную ошибку.
 fi
 
-for f in lib64/ld-linux-x86-64.so.2 lib64/libc.so.6 bin/sh bin/zsh bin/sbase-box bin/ubase-box; do
+for f in lib64/ld-linux-x86-64.so.2 lib64/libc.so.6 bin/sh bin/zsh bin/busybox; do
     [[ -e "$ROOTFS_DIR/$f" ]] || {
-        echo "Ошибка: в rootfs нет '$f' — система не сможет загрузиться (нужны init, sh/zsh, sbase-box, ubase-box и libc)." >&2
+        echo "Ошибка: в rootfs нет '$f' — система не сможет загрузиться (нужны init, sh/zsh, busybox и libc)." >&2
         exit 1
     }
 done
