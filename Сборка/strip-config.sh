@@ -166,11 +166,13 @@ cfg \
   -d UBIFS_FS_LZO -d SQUASHFS_LZO -d ZRAM_BACKEND_LZO -d PSTORE_LZO_COMPRESS \
   -e ZSTD_COMPRESS -e ZSTD_DECOMPRESS -e CRYPTO_ZSTD
 
-echo "[*] Убираю встроенную копию .config и лишние таблицы символов…"
+echo "[*] Убираю встроенную копию .config, serial-консоль (COM/UART) и лишние таблицы символов…"
 cfg \
   -d IKCONFIG -d IKCONFIG_PROC \
   -d IKHEADERS \
-  -d KALLSYMS_ALL
+  -d KALLSYMS_ALL \
+  -d SERIAL_8250 -d SERIAL_8250_CONSOLE \
+  -d SERIAL_EARLYCON -d EARLY_PRINTK_DBGP -d EARLY_PRINTK_USB_XDBC
 
 # --- Защита критичных символов -------------------------------------------
 # Эти опции обеспечивают загрузку и единственный канал вывода (tty0/fbcon
@@ -184,8 +186,11 @@ CRITICAL=(
   SYSFB SYSFB_SIMPLEFB
   EFI EFI_STUB
   CMDLINE_BOOL
-  EXT4_FS DEVTMPFS DEVTMPFS_MOUNT
+  EXT4_FS VFAT_FS DEVTMPFS DEVTMPFS_MOUNT
   BLK_DEV_SD ATA SATA_AHCI BLK_DEV_NVME SCSI
+  INPUT_EVDEV INPUT_UINPUT I2C_HID_ACPI HID_MULTITOUCH
+  E1000 E1000E IGC R8169 VIRTIO_PCI VIRTIO_BLK VIRTIO_NET
+  SND_HDA_INTEL TCG_TPM HW_RANDOM
 )
 
 echo "[*] Принудительно включаю критичные для загрузки/вывода символы…"
