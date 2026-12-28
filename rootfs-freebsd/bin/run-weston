@@ -2,6 +2,7 @@
 # Запуск weston на минимальной FreeBSD-системе — идентично Linux-версии:
 # единственный пользователь root, встроенный бэкенд libseat (LIBSEAT_BACKEND=builtin),
 # без демона seatd, без logind и без dbus.
+# Драйверы GPU из /lib64/modules загружаются на старте системы демоном /sbin/hwmgr.
 
 set -eu
 
@@ -12,33 +13,9 @@ chmod 0700 "$XDG_RUNTIME_DIR"
 # Встроенный бэкенд libseat: weston сам открывает DRM и ввод (без демона seatd).
 export LIBSEAT_BACKEND=builtin
 
-# Если /dev/dri/card0 ещё нет — пробуем автозагрузить DRM-драйвер GPU из /boot/modules
-# (по порядку зависимостей, чтобы работало даже без linker.hints).
-load_drm() {
-    driver="$1"
-    [ -f "/boot/modules/${driver}.ko" ] || return 1
-    for m in /boot/kernel/linuxkpi_video.ko /boot/modules/dmabuf.ko /boot/modules/drm.ko /boot/modules/ttm.ko "/boot/modules/${driver}.ko"; do
-        [ -f "$m" ] || continue
-        fname="$(basename "$m")"
-        /sbin/kldstat -q -n "$fname" 2>/dev/null || /sbin/kldload "$m" 2>/dev/null || true
-    done
-}
-
-if [ ! -e /dev/dri/card0 ] && [ -x /usr/sbin/pciconf ]; then
-    vga_devs="$(/usr/sbin/pciconf -l 2>/dev/null | grep '^vgapci' || true)"
-    case "$vga_devs" in
-        *vendor=0x8086*|*8086*)
-            load_drm i915kms || true
-            ;;
-        *vendor=0x1002*|*1002*)
-            load_drm amdgpu || load_drm radeonkms || true
-            ;;
-    esac
-fi
-
 if [ ! -e /dev/dri/card0 ]; then
     echo "Внимание: /dev/dri/card0 не найден." >&2
-    echo "  На реальном ПК проверьте: pciconf -lv | grep -A3 vgapci" >&2
+    echo "  Проверьте драйверы в /lib64/modules и устройства: pciconf -lv | grep -A3 vgapci" >&2
     echo "  (В VirtualBox у FreeBSD нет DRM-драйвера vmwgfx/simpledrm — нужен реальный GPU.)" >&2
 fi
 

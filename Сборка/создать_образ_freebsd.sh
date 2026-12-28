@@ -193,11 +193,12 @@ if [[ -d "$SYSROOT" ]]; then
     ln -sf /sbin/newfs_msdos "$ROOTFS_DIR/bin/mkfs.vfat"
     ln -sf /sbin/newfs_msdos "$ROOTFS_DIR/bin/mkdosfs"
 
-    # DRM-модули ядра FreeBSD (i915kms, amdgpu, radeonkms, drm, ttm, dmabuf)
-    # для реальных GPU, если скачаны в sysroot-freebsd/boot/modules/.
+    # Модули ядра FreeBSD (DRM: i915kms, amdgpu, radeonkms, drm, ttm, dmabuf +
+    # прошивки GPU) кладём в единый каталог /lib64/modules (kern.module_path).
+    rm -rf "$ROOTFS_DIR/boot/modules" "$ROOTFS_DIR/boot/kernel/linuxkpi_video.ko"
     if [[ -d "$SYSROOT/boot/modules" ]] && compgen -G "$SYSROOT/boot/modules/*.ko" >/dev/null; then
-        mkdir -p "$ROOTFS_DIR/boot/modules"
-        cp -f "$SYSROOT/boot/modules"/*.ko "$ROOTFS_DIR/boot/modules/"
+        mkdir -p "$ROOTFS_DIR/lib64/modules"
+        cp -f "$SYSROOT/boot/modules"/*.ko "$ROOTFS_DIR/lib64/modules/"
     fi
 
     # Конфиги/данные для weston:
@@ -232,14 +233,14 @@ if [[ -d "$SYSROOT" ]]; then
     fi
 fi
 
-# Кладём ядро FreeBSD на штатное место в rootfs (/boot/kernel/kernel)
-# и сопутствующий linuxkpi_video.ko (зависимость drm.ko/i915kms.ko).
-mkdir -p "$ROOTFS_DIR/boot/kernel"
+# Кладём ядро FreeBSD на штатное место в rootfs (/boot/kernel/kernel),
+# а linuxkpi_video.ko — в /lib64/modules вместе с остальными модулями ядра.
+mkdir -p "$ROOTFS_DIR/boot/kernel" "$ROOTFS_DIR/lib64/modules"
 cp -f "$KERNEL_FILE" "$ROOTFS_DIR/boot/kernel/kernel"
 chmod 0755 "$ROOTFS_DIR/boot/kernel/kernel"
 if [[ -f "$ROOT/boot-freebsd/linuxkpi_video.ko" ]]; then
-    cp -f "$ROOT/boot-freebsd/linuxkpi_video.ko" "$ROOTFS_DIR/boot/kernel/linuxkpi_video.ko"
-    chmod 0644 "$ROOTFS_DIR/boot/kernel/linuxkpi_video.ko"
+    cp -f "$ROOT/boot-freebsd/linuxkpi_video.ko" "$ROOTFS_DIR/lib64/modules/linuxkpi_video.ko"
+    chmod 0644 "$ROOTFS_DIR/lib64/modules/linuxkpi_video.ko"
 fi
 
 # Генерируем и подписываем /boot/manifest (+ manifest.sig, manifest.certs) для

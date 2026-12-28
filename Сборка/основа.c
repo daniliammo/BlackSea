@@ -448,6 +448,23 @@ static int собрать_модуль(const char *имя) {
         return 0;
     }
 
+    if (strcmp(имя, "МенеджерУстройств") == 0) {
+        if (целевое_freebsd) {
+            int код_ф = запустить_make(имя, "TARGET_ARCH=x86_64-unknown-freebsd");
+            if (код_ф != 0)
+                return код_ф;
+            if (установить_через_скрипт("Собранное/hwmgr-x86_64-unknown-freebsd", "/sbin/hwmgr") != 0)
+                return 1;
+            return 0;
+        }
+        int код_л = запустить_make(имя, NULL);
+        if (код_л != 0)
+            return код_л;
+        if (установить_через_скрипт("Собранное/hwmgr", "/sbin/hwmgr") != 0)
+            return 1;
+        return 0;
+    }
+
     int код = запустить_make(имя, NULL);  // остальные программы — полная сборка
     if (код != 0)
         return код;

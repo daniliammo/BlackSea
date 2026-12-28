@@ -111,6 +111,7 @@ dkms.conf
 /rootfs-freebsd/sbin/*
 /rootfs-freebsd/bin/*
 /rootfs-freebsd/lib/*
+/rootfs-freebsd/lib64/
 /rootfs-freebsd/libexec/*
 /rootfs-freebsd/usr/bin/
 /rootfs-freebsd/usr/sbin/
