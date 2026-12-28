@@ -159,6 +159,13 @@ cfg \
   -d ACPI_DEBUG -d DYNAMIC_DEBUG \
   -d DEBUG_FS_ALLOW_ALL
 
+echo "[*] Отключаю LZO-сжатие и гибернацию на диск (сжатие в проекте — только zstd)…"
+cfg \
+  -d HIBERNATION -d CRYPTO_LZO -d LZO_COMPRESS -d LZO_DECOMPRESS \
+  -d HIBERNATION_COMP_LZO -d UBIFS_FS_LZO -d SQUASHFS_LZO \
+  -d ZRAM_BACKEND_LZO -d PSTORE_LZO_COMPRESS \
+  -e ZSTD_COMPRESS -e ZSTD_DECOMPRESS -e CRYPTO_ZSTD
+
 echo "[*] Убираю встроенную копию .config и лишние таблицы символов…"
 cfg \
   -d IKCONFIG -d IKCONFIG_PROC \
