@@ -30,7 +30,17 @@ info() { printf '\033[1;34m»\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
 err()  { printf '\033[1;31m✗\033[0m %s\n' "$*" >&2; }
 
-# Если loader.efi ещё не скопирован в boot-freebsd, подхватим его из sysroot.
+# Если boot-freebsd/loader.efi отсутствует или это штатный загрузчик без veriexec
+# (нет строки 'Verified %s signed by %s'), собираем наш loader.efi с BearSSL + veriexec.
+if [[ "${SECUREBOOT:-1}" != "0" ]]; then
+    if [[ ! -f "$LOADER_FILE" ]] || ! strings "$LOADER_FILE" 2>/dev/null | grep -q 'Verified %s signed by %s'; then
+        if [[ -x "$ROOT/Сборка/собрать-ядро-freebsd.sh" ]]; then
+            info "Собираю loader.efi с проверкой подписи (BearSSL + LOADER_VERIEXEC)…"
+            "$ROOT/Сборка/собрать-ядро-freebsd.sh" --loader-only
+        fi
+    fi
+fi
+# Фолбэк (например, при SECUREBOOT=0): берём штатный loader.efi из sysroot.
 if [[ ! -f "$LOADER_FILE" && -f "$SYSROOT/boot/loader.efi" ]]; then
     mkdir -p "$BOOT_DIR"
     cp -f "$SYSROOT/boot/loader.efi" "$LOADER_FILE"
@@ -230,6 +240,13 @@ chmod 0755 "$ROOTFS_DIR/boot/kernel/kernel"
 if [[ -f "$ROOT/boot-freebsd/linuxkpi_video.ko" ]]; then
     cp -f "$ROOT/boot-freebsd/linuxkpi_video.ko" "$ROOTFS_DIR/boot/kernel/linuxkpi_video.ko"
     chmod 0644 "$ROOTFS_DIR/boot/kernel/linuxkpi_video.ko"
+fi
+
+# Генерируем и подписываем /boot/manifest (+ manifest.sig, manifest.certs) для
+# проверки подписи ядра, модулей и lua-скриптов загрузчиком loader.efi (veriexec).
+SIGN_SH="$ROOT/Сборка/подписать_ядро.sh"
+if [[ "${SECUREBOOT:-1}" != "0" && -x "$SIGN_SH" ]]; then
+    "$SIGN_SH" --manifest "$ROOTFS_DIR/boot"
 fi
 
 # ── Проверка загрузопригодности rootfs-freebsd ───────────────────────────────

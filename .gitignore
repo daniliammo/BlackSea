@@ -127,6 +127,9 @@ dkms.conf
 /rootfs-freebsd/boot/lua/
 /rootfs-freebsd/boot/defaults/
 /rootfs-freebsd/boot/device.hints
+/rootfs-freebsd/boot/manifest
+/rootfs-freebsd/boot/manifest.sig
+/rootfs-freebsd/boot/manifest.certs
 /rootfs-freebsd/etc/passwd
 /rootfs-freebsd/etc/master.passwd
 /rootfs-freebsd/etc/pwd.db

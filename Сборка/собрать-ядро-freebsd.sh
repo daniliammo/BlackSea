@@ -20,7 +20,9 @@ OUT_DIR="$ROOT/boot-freebsd"
 CONF_SRC="$ROOT/Сборка/ядро-freebsd.conf"
 CONF_NAME="BLACKSEA"
 TOOLS_ONLY=0
+LOADER_ONLY=0
 [[ "${1:-}" == "--tools-only" ]] && TOOLS_ONLY=1
+[[ "${1:-}" == "--loader-only" ]] && LOADER_ONLY=1
 
 info() { printf '\033[1;34m»\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
@@ -153,6 +155,102 @@ if [[ "$TOOLS_ONLY" == "1" ]]; then
     exit 0
 fi
 
+# ── Сборка loader.efi с BearSSL + LOADER_VERIEXEC + LOADER_EFI_SECUREBOOT ────
+# Загрузчик проверяет криптографическую подпись /boot/manifest.sig (наш ключ
+# из UEFI db И/ИЛИ вшитый trust anchor db.crt) и SHA-256 ядра/модулей/lua-скриптов.
+build_loader_efi() {
+    local sign_sh="$ROOT/Сборка/подписать_ядро.sh"
+    local db_crt="$ROOT/Сборка/ключи-secureboot/db.crt"
+    if [[ "${SECUREBOOT:-1}" != "0" && -x "$sign_sh" ]]; then
+        "$sign_sh" --keys >/dev/null || true
+    fi
+    if [[ ! -f "$db_crt" || ! -d "$SYSROOT/usr/include" ]]; then
+        if [[ -f "$SYSROOT/boot/loader.efi" ]]; then
+            cp -f "$SYSROOT/boot/loader.efi" "$OUT_DIR/loader.efi"
+            chmod 0644 "$OUT_DIR/loader.efi"
+            ok "boot-freebsd/loader.efi (штатный без veriexec — нет ключей или sysroot)"
+        fi
+        return 0
+    fi
+
+    ln -sfn "Сборка/sysroot-freebsd" "$ROOT/.freebsd-sysroot"
+    local real_src bmake_bin loader_obj objtop_real ta_dir
+    real_src="$(realpath "$ASCII_SRC")"
+    bmake_bin="$ASCII_OBJ/bmake-install/bin/bmake"
+    loader_obj="$ASCII_OBJ/loader-veriexec"
+    objtop_real="$loader_obj$real_src"
+    ta_dir="$loader_obj/ta"
+    mkdir -p "$ta_dir"
+    cp -f "$db_crt" "$ta_dir/ta_sig.pem"
+
+    # В FreeBSD libsecureboot/Makefile.inc вызывает утилиту sha256 (на Linux — sha256sum).
+    cat > "$ta_dir/sha256" <<'SH'
+#!/bin/sh
+sha256sum | awk '{print $1}'
+SH
+    chmod +x "$ta_dir/sha256"
+
+    info "FreeBSD: собираю loader.efi (BearSSL + LOADER_VERIEXEC + LOADER_EFI_SECUREBOOT)…"
+    local loader_make=(
+        env PATH="$ta_dir:$ROOT/.freebsd-tools:$PATH"
+        "$bmake_bin"
+        -m "$ASCII_SRC/share/mk"
+        SRCTOP="$real_src"
+        OBJTOP="$objtop_real"
+        MAKEOBJDIRPREFIX="$loader_obj"
+        MACHINE=amd64 MACHINE_ARCH=amd64 MACHINE_CPUARCH=amd64
+        TARGET=amd64 TARGET_ARCH=amd64
+        CC="clang -target x86_64-unknown-freebsd15.2 --sysroot=$ROOT/.freebsd-sysroot"
+        CXX="clang++ -target x86_64-unknown-freebsd15.2 --sysroot=$ROOT/.freebsd-sysroot"
+        CPP="clang-cpp -target x86_64-unknown-freebsd15.2 --sysroot=$ROOT/.freebsd-sysroot"
+        LD="$(command -v ld.lld)"
+        AR="$(command -v ar)"
+        RANLIB="$(command -v ranlib)"
+        NM="$(command -v nm)"
+        OBJCOPY="$(command -v objcopy)"
+        EFI_OBJCOPY="$(command -v objcopy)"
+        STRIPBIN="$(command -v strip)"
+        X_COMPILER_TYPE=clang COMPILER_TYPE=clang COMPILER_VERSION=210108
+        COMPILER_FEATURES="c++11 c++14 c++17 c++20 retpoline"
+        LINKER_TYPE=lld LINKER_VERSION=210108 LINKER_FREEBSD_VERSION=1502000
+        LINKER_FEATURES="build-id ifunc filter retpoline"
+        SYSROOT="$ROOT/.freebsd-sysroot"
+        NO_WERROR=1 MK_WERROR=no
+        MK_BEARSSL=yes
+        MK_LOADER_VERIEXEC=yes
+        MK_LOADER_EFI_SECUREBOOT=yes
+        MK_LOADER_VERIEXEC_VECTX=yes
+        MK_LOADER_ZFS=no MK_FORTH=no MK_LOADER_LUA=yes MK_FDT=no
+        MK_SSP=no MK_CTF=no MK_DEBUG_FILES=no
+        TRUST_ANCHORS="$ta_dir/ta_sig.pem"
+        VE_SIGNATURE_EXT_LIST=sig
+        VE_HASH_LIST=SHA256
+        VE_SELF_TESTS=no
+        VE_HASH_KAT_STR_INPUT="printf %s"
+        VE_HASH_KAT_STR="ok"
+        BUILD_UTC="$(date +%s)"
+        VE_VERBOSE_DEFAULT=2
+    )
+    for d in stand/libsa stand/liblua stand/efi/libefi stand/efi/loader_lua; do
+        "${loader_make[@]}" -C "$real_src/$d" -j"$(nproc)" obj >/dev/null
+        "${loader_make[@]}" -C "$real_src/$d" -j"$(nproc)" all >/dev/null
+    done
+    local built_efi
+    built_efi="$(find "$loader_obj" -name 'loader_lua.efi' -type f 2>/dev/null | head -n1)"
+    if [[ -z "$built_efi" || ! -f "$built_efi" ]]; then
+        err "не найден собранный loader_lua.efi в $loader_obj"
+        exit 1
+    fi
+    cp -f "$built_efi" "$OUT_DIR/loader.efi"
+    chmod 0644 "$OUT_DIR/loader.efi"
+    ok "boot-freebsd/loader.efi с проверкой подписи ($(du -h "$OUT_DIR/loader.efi" | cut -f1))"
+}
+
+if [[ "$LOADER_ONLY" == "1" ]]; then
+    build_loader_efi
+    exit 0
+fi
+
 info "FreeBSD: buildkernel (KERNCONF=$CONF_NAME, MODULES_OVERRIDE=linuxkpi_video, без initramfs)…"
 "${MAKE_PY[@]}" -j"$(nproc)" buildkernel KERNCONF="$CONF_NAME" MODULES_OVERRIDE="linuxkpi_video"
 
@@ -177,11 +275,5 @@ if [[ -n "$BUILT_LKPI_VID" && -f "$BUILT_LKPI_VID" ]]; then
     ok "boot-freebsd/linuxkpi_video.ko ($(du -h "$OUT_DIR/linuxkpi_video.ko" | cut -f1))"
 fi
 
-# Загрузчик loader.efi (UEFI → /boot/kernel/kernel).
-if [[ -f "$SYSROOT/boot/loader.efi" ]]; then
-    cp -f "$SYSROOT/boot/loader.efi" "$OUT_DIR/loader.efi"
-    chmod 0644 "$OUT_DIR/loader.efi"
-    ok "boot-freebsd/loader.efi"
-else
-    err "внимание: нет $SYSROOT/boot/loader.efi — запусти Сборка/подготовить-freebsd-sysroot.sh"
-fi
+# Загрузчик loader.efi с проверкой подписи ядра и модулей (BearSSL + veriexec).
+build_loader_efi

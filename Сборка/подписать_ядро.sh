@@ -10,8 +10,9 @@
 # затем «вкатывается» в NVRAM виртуалки — см. включить_secureboot.sh.
 #
 # Использование:
-#   подписать_ядро.sh <вход.efi> <выход.efi>   — подписать
-#   подписать_ядро.sh --keys                    — только создать ключи и выйти
+#   подписать_ядро.sh <вход.efi> <выход.efi>   — подписать EFI-бинарник (sbsign)
+#   подписать_ядро.sh --keys                    — создать ключи (db + loader-sign) и выйти
+#   подписать_ядро.sh --manifest <каталог_boot> — создать и подписать FreeBSD veriexec manifest
 #
 # Ключи создаются один раз и переиспользуются. Приватный ключ НИКОГДА не
 # коммитится и не попадает в образ (каталог ключей — в .gitignore).
@@ -24,7 +25,10 @@ KEY="$KEYS_DIR/db.key"   # приватный ключ (PEM), режим 0600, �
 CRT="$KEYS_DIR/db.crt"   # сертификат (PEM) — для sbsign
 DER="$KEYS_DIR/db.der"   # сертификат (DER) — для enroll в прошивку через UI
 ESL="$KEYS_DIR/db.esl"   # EFI_SIGNATURE_LIST — для записи прямо в переменную db
+LOADER_KEY="$KEYS_DIR/loader-sign.key" # дочерний ключ подписи /boot/manifest (FreeBSD veriexec)
+LOADER_CRT="$KEYS_DIR/loader-sign.crt" # сертификат подписи /boot/manifest (подписан db.key/db.crt)
 CN="OS Chernoe More Secure Boot"
+LOADER_CN="OS Chernoe More Loader Signer"
 # owner-uuid нашего ключа в списке подписей (произвольный, но постоянный).
 OWNER_UUID="77a70000-0000-0000-0000-00000000c0de"
 
@@ -68,13 +72,78 @@ ensure_keys() {
     echo "Готово: db.key (0600), db.crt (PEM), db.der (DER), db.esl (для db)."
 }
 
+# Создаёт дочерний сертификат (CA:FALSE, digitalSignature), подписанный нашим CA
+# db.key/db.crt, для подписи FreeBSD veriexec /boot/manifest (BearSSL X.509).
+ensure_loader_signer() {
+    ensure_keys || return 1
+    if [[ -f "$LOADER_KEY" && -f "$LOADER_CRT" ]]; then
+        return 0
+    fi
+    echo "Генерирую дочерний сертификат подписи загрузчика FreeBSD (loader-sign)…"
+    local tmp_dir
+    tmp_dir="$(mktemp -d)"
+    openssl genrsa -out "$LOADER_KEY" 2048 2>/dev/null
+    openssl req -new -key "$LOADER_KEY" -subj "/CN=$LOADER_CN/" -out "$tmp_dir/loader.csr"
+    cat > "$tmp_dir/ext.cnf" <<'EOF'
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+EOF
+    openssl x509 -req -in "$tmp_dir/loader.csr" \
+        -CA "$CRT" -CAkey "$KEY" -CAcreateserial -CAserial "$tmp_dir/db.srl" \
+        -days 3650 -sha256 -extfile "$tmp_dir/ext.cnf" \
+        -out "$LOADER_CRT" 2>/dev/null
+    chmod 600 "$LOADER_KEY"
+    rm -rf "$tmp_dir"
+    echo "Готово: loader-sign.key (0600), loader-sign.crt (подписан db.crt)."
+}
+
+# Создаёт и подписывает /boot/manifest (+ manifest.sig, manifest.certs) для
+# FreeBSD loader.efi (BearSSL + LOADER_VERIEXEC + LOADER_EFI_SECUREBOOT).
+sign_freebsd_manifest() {
+    local boot_dir="$1"
+    [[ -d "$boot_dir" ]] || { echo "Ошибка: нет каталога '$boot_dir'." >&2; return 1; }
+    need openssl || return 1
+    ensure_loader_signer || return 1
+
+    local manifest="$boot_dir/manifest"
+    rm -f "$manifest" "$manifest.sig" "$manifest.certs"
+
+    # Хешируем все файлы в /boot (ядро, модули, lua-скрипты, loader.conf, device.hints).
+    (
+        cd "$boot_dir"
+        find . -type f ! -name 'manifest' ! -name 'manifest.sig' ! -name 'manifest.certs' \
+            | sed 's|^\./||' | LC_ALL=C sort \
+            | while IFS= read -r rel; do
+                hash="$(sha256sum "$rel" | awk '{print $1}')"
+                printf '%s sha256=%s\n' "$rel" "$hash"
+            done
+    ) > "$manifest"
+
+    # Подпись RSA-SHA256 в PEM-формате (verify_rsa() в libsecureboot/vets.c читает PEM).
+    {
+        echo "-----BEGIN SIGNATURE-----"
+        openssl dgst -sha256 -sign "$LOADER_KEY" "$manifest" | base64
+        echo "-----END SIGNATURE-----"
+    } > "$manifest.sig"
+    # Цепочка сертификатов: [дочерний подписант, корневой CA db.crt].
+    cat "$LOADER_CRT" "$CRT" > "$manifest.certs"
+    chmod 0644 "$manifest" "$manifest.sig" "$manifest.certs"
+    echo "Подписан FreeBSD veriexec manifest ($(wc -l < "$manifest") файлов) → $manifest.sig"
+}
+
 case "${1:-}" in
     --keys)
         ensure_keys
+        ensure_loader_signer
+        exit 0
+        ;;
+    --manifest)
+        [[ -n "${2:-}" ]] || { echo "Использование: $0 --manifest <каталог_boot>" >&2; exit 2; }
+        sign_freebsd_manifest "$2"
         exit 0
         ;;
     "")
-        echo "Использование: $0 <вход.efi> <выход.efi>  |  $0 --keys" >&2
+        echo "Использование: $0 <вход.efi> <выход.efi>  |  $0 --keys  |  $0 --manifest <каталог_boot>" >&2
         exit 2
         ;;
 esac
